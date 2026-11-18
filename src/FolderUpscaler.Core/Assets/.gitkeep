@@ -1,0 +1,2 @@
+# This file keeps the Assets directory present in source clones.
+# RealESRGAN_x4plus.onnx is fetched by scripts\fetch-model.ps1 and is not committed.

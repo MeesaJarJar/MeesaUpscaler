@@ -1,0 +1,68 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Fetch and verify Real-ESRGAN model
+        shell: pwsh
+        run: ./scripts/fetch-model.ps1
+
+      - name: Build
+        shell: pwsh
+        run: dotnet build FolderUpscaler.sln -c Release
+
+      - name: Publish single-file executable
+        shell: pwsh
+        run: ./publish.ps1
+
+      - name: Compute SHA-256 and write release notes
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path 'dist\FolderUpscaler.exe'
+          $sizeMb = [Math]::Round((Get-Item -LiteralPath $exe).Length / 1MB, 1)
+          $sha256 = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+
+          "SHA256=$sha256" >> $env:GITHUB_ENV
+
+          @(
+            "**MeesaJarJar's Mass Upscaler** - portable, single-file Windows x64 build."
+            ""
+            "- **Asset:** FolderUpscaler.exe ($sizeMb MB)"
+            "- **SHA256:** $sha256"
+            ""
+            "No installer, no admin rights, no .NET runtime or model download at runtime."
+            "Requires Windows 10 version 1903 (build 18362) or newer, or Windows 11, x64."
+            ""
+            "The executable is not code-signed, so Windows SmartScreen may warn on first launch."
+            "Verify the SHA-256 above before running it."
+            ""
+            "See the [README](https://github.com/$env:GITHUB_REPOSITORY#readme) for usage, CLI options, and licenses."
+          ) | Set-Content -LiteralPath 'release-notes.md' -Encoding utf8
+
+      - name: Create or update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: MeesaJarJar's Mass Upscaler ${{ github.ref_name }}
+          body_path: release-notes.md
+          files: dist/FolderUpscaler.exe
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

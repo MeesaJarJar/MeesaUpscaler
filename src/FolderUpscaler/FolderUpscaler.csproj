@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>FolderUpscaler</RootNamespace>
+    <AssemblyName>FolderUpscaler</AssemblyName>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <PlatformTarget>x64</PlatformTarget>
+    <Platforms>x64</Platforms>
+    <Version>1.0.0</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
+    <InformationalVersion>1.0.0</InformationalVersion>
+    <AssemblyTitle>MeesaJarJar's Mass Upscaler</AssemblyTitle>
+    <Product>MeesaJarJar's Mass Upscaler</Product>
+    <Description>Real-ESRGAN 4x batch upscaling, entirely on your PC.</Description>
+    <Company>FolderUpscaler</Company>
+    <Copyright>Copyright (c) 2026 MeesaUpscaler contributors</Copyright>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <PublishTrimmed>false</PublishTrimmed>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\FolderUpscaler.Core\FolderUpscaler.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\app.ico" LogicalName="FolderUpscaler.app.ico" />
+    <EmbeddedResource Include="..\..\LICENSE" Link="Assets\LICENSE" LogicalName="FolderUpscaler.LICENSE.txt" />
+    <EmbeddedResource Include="..\..\THIRD-PARTY-NOTICES.txt" Link="Assets\THIRD-PARTY-NOTICES.txt" LogicalName="FolderUpscaler.THIRD-PARTY-NOTICES.txt" />
+  </ItemGroup>
+
+</Project>

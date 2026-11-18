@@ -1,0 +1,80 @@
+namespace FolderUpscaler.Core.Engine;
+
+/// <summary>
+/// Full paths that have passed request validation.
+/// </summary>
+internal sealed record ValidatedBatch(string InputRoot, string OutputRoot);
+
+/// <summary>
+/// Validates a <see cref="BatchRequest"/> synchronously before any background work begins.
+/// </summary>
+internal static class BatchValidator
+{
+    public static ValidatedBatch Validate(BatchRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (string.IsNullOrWhiteSpace(request.InputFolder))
+        {
+            throw new ArgumentException("Input folder is required.", nameof(request));
+        }
+
+        if (string.IsNullOrWhiteSpace(request.OutputFolder))
+        {
+            throw new ArgumentException("Output folder is required.", nameof(request));
+        }
+
+        if (request.Scale is not (2 or 3 or 4))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(request),
+                request.Scale,
+                "Scale must be 2, 3, or 4.");
+        }
+
+        if (request.Workers < 0 || request.Workers > BatchRequest.MaxWorkers)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(request),
+                request.Workers,
+                $"Workers must be 0 (Auto) or between 1 and {BatchRequest.MaxWorkers}.");
+        }
+
+        string inputRoot = GetFullPath(request.InputFolder, "input");
+        string outputRoot = GetFullPath(request.OutputFolder, "output");
+
+        if (!Directory.Exists(inputRoot))
+        {
+            throw new DirectoryNotFoundException($"Input folder does not exist: {inputRoot}");
+        }
+
+        if (File.Exists(outputRoot))
+        {
+            throw new IOException($"Output folder path points to an existing file: {outputRoot}");
+        }
+
+        if (string.Equals(
+                Path.TrimEndingDirectorySeparator(inputRoot),
+                Path.TrimEndingDirectorySeparator(outputRoot),
+                StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException(
+                "Output folder must be different from the input folder.",
+                nameof(request));
+        }
+
+        return new ValidatedBatch(inputRoot, outputRoot);
+    }
+
+    private static string GetFullPath(string path, string label)
+    {
+        try
+        {
+            return Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            throw new ArgumentException($"The {label} folder path is invalid: {path}", nameof(path), ex);
+        }
+    }
+}
