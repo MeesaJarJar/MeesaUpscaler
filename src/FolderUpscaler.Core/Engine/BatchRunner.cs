@@ -379,8 +379,15 @@ internal sealed class BatchRunner
 
         if (info is { } processed)
         {
+            string renameNote = string.Equals(
+                    job.File.DestinationRelativePath,
+                    job.File.RelativePath,
+                    StringComparison.Ordinal)
+                ? string.Empty
+                : $" -> {job.File.DestinationRelativePath}";
+
             _log(
-                $"OK {job.File.RelativePath} " +
+                $"OK {job.File.RelativePath}{renameNote} " +
                 $"({processed.SourceWidth}x{processed.SourceHeight} -> " +
                 $"{processed.OutputWidth}x{processed.OutputHeight}, " +
                 $"{job.Watch.Elapsed.TotalSeconds:0.0}s)");

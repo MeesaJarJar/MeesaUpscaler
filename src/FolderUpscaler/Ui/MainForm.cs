@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using FolderUpscaler.Core;
 using FolderUpscaler.Settings;
 using FolderUpscaler.Ui.Controls;
@@ -27,6 +28,9 @@ internal sealed class MainForm : Form
 
     private InputField _inputField = null!;
     private InputField _outputField = null!;
+    private InputField _fileNamePattern = null!;
+    private InputField _fileNameReplacement = null!;
+    private Label _fileNameHint = null!;
     private RoundedButton _browseInput = null!;
     private RoundedButton _browseOutput = null!;
     private RoundedButton _startButton = null!;
@@ -106,8 +110,8 @@ internal sealed class MainForm : Form
         BackColor = Theme.Background;
         ForeColor = Theme.Text;
         Text = AppInfo.Title;
-        Size = new Size(1000, 780);
-        MinimumSize = new Size(860, 700);
+        Size = new Size(1000, 900);
+        MinimumSize = new Size(860, 780);
         StartPosition = FormStartPosition.CenterScreen;
         Icon = _formIcon;
         DoubleBuffered = true;
@@ -125,7 +129,7 @@ internal sealed class MainForm : Form
             Dock = DockStyle.Fill,
             BackColor = Theme.Background,
             ColumnCount = 1,
-            RowCount = 7,
+            RowCount = 8,
             Padding = new Padding(18, 16, 18, 12),
             Margin = Padding.Empty,
         };
@@ -134,6 +138,7 @@ internal sealed class MainForm : Form
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // header
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 158F)); // folders
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 120F)); // options
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 118F)); // file names
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 56F)); // actions
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 128F)); // progress
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100F)); // log
@@ -142,10 +147,11 @@ internal sealed class MainForm : Form
         root.Controls.Add(BuildHeader(), 0, 0);
         root.Controls.Add(BuildFoldersCard(), 0, 1);
         root.Controls.Add(BuildOptionsCard(), 0, 2);
-        root.Controls.Add(BuildActions(), 0, 3);
-        root.Controls.Add(BuildProgressCard(), 0, 4);
-        root.Controls.Add(BuildLogCard(), 0, 5);
-        root.Controls.Add(BuildFooter(), 0, 6);
+        root.Controls.Add(BuildFileNamesCard(), 0, 3);
+        root.Controls.Add(BuildActions(), 0, 4);
+        root.Controls.Add(BuildProgressCard(), 0, 5);
+        root.Controls.Add(BuildLogCard(), 0, 6);
+        root.Controls.Add(BuildFooter(), 0, 7);
 
         Controls.Add(root);
         AcceptButton = _startButton;
@@ -300,7 +306,7 @@ internal sealed class MainForm : Form
             Font = _fonts.Small,
             ForeColor = Theme.Muted,
             BackColor = Color.Transparent,
-            Text = "Subfolders are mirrored; names, extensions and formats are preserved. Output may live inside input.",
+            Text = "Subfolders are mirrored; extensions and formats are preserved. Use File names to adjust output names.",
             TextAlign = ContentAlignment.MiddleLeft,
             AutoEllipsis = true,
             Margin = new Padding(0, 4, 0, 0),
@@ -498,6 +504,160 @@ internal sealed class MainForm : Form
 
         card.Controls.Add(grid);
         return card;
+    }
+
+    private Control BuildFileNamesCard()
+    {
+        RoundedPanel card = CreateCard(108);
+
+        var grid = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            BackColor = Theme.Card,
+            ColumnCount = 4,
+            RowCount = 3,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty,
+        };
+
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 96F));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 96F));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 22F));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 40F));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 20F));
+
+        Label title = CreateCardTitle("File names");
+        grid.Controls.Add(title, 0, 0);
+        grid.SetColumnSpan(title, 4);
+
+        Label findLabel = CreateFieldLabel("Find (regex)");
+        _fileNamePattern = new InputField
+        {
+            Dock = DockStyle.Fill,
+            Font = _fonts.Body,
+            Margin = new Padding(0, 2, 18, 2),
+            PlaceholderText = @"^Item\s+",
+            AllowFolderDrop = false,
+            AccessibleName = "File name find pattern",
+        };
+        _fileNamePattern.InnerTextBox.AccessibleDescription =
+            "Optional .NET regular expression matched against each output file name " +
+            "without its extension. The extension is preserved.";
+
+        Label replaceLabel = CreateFieldLabel("Replace with");
+        _fileNameReplacement = new InputField
+        {
+            Dock = DockStyle.Fill,
+            Font = _fonts.Body,
+            Margin = new Padding(0, 2, 0, 2),
+            PlaceholderText = "(leave empty to delete the match)",
+            AllowFolderDrop = false,
+            AccessibleName = "File name replacement",
+        };
+        _fileNameReplacement.InnerTextBox.AccessibleDescription =
+            "Replacement text for the file name pattern. Leave it empty to delete the " +
+            "matched text. Supports .NET substitutions such as $1 and ${name}.";
+
+        _fileNameHint = new Label
+        {
+            AutoSize = false,
+            Dock = DockStyle.Fill,
+            Height = 18,
+            Font = _fonts.Small,
+            ForeColor = Theme.Muted,
+            BackColor = Color.Transparent,
+            Text = "Optional. Applies to the file name without its extension; extensions are preserved.",
+            TextAlign = ContentAlignment.MiddleLeft,
+            AutoEllipsis = true,
+            Margin = new Padding(0, 2, 0, 0),
+        };
+
+        grid.Controls.Add(findLabel, 0, 1);
+        grid.Controls.Add(_fileNamePattern, 1, 1);
+        grid.Controls.Add(replaceLabel, 2, 1);
+        grid.Controls.Add(_fileNameReplacement, 3, 1);
+        grid.Controls.Add(_fileNameHint, 0, 2);
+        grid.SetColumnSpan(_fileNameHint, 4);
+
+        card.Controls.Add(grid);
+
+        _fileNamePattern.TextChanged += (_, _) => UpdateFileNamePreview();
+        _fileNameReplacement.TextChanged += (_, _) => UpdateFileNamePreview();
+
+        return card;
+    }
+
+    private void UpdateFileNamePreview()
+    {
+        const string sample = "Item 0x12345.png";
+        string pattern = _fileNamePattern.Text;
+        if (pattern.Length == 0)
+        {
+            SetFileNameHint(
+                "Optional. Applies to the file name without its extension; extensions are preserved.",
+                Theme.Muted);
+            return;
+        }
+
+        Regex regex;
+        try
+        {
+            regex = new Regex(
+                pattern,
+                RegexOptions.CultureInvariant,
+                TimeSpan.FromSeconds(2));
+        }
+        catch (ArgumentException exception)
+        {
+            SetFileNameHint($"Invalid pattern: {exception.Message}", Theme.Error);
+            return;
+        }
+
+        string result;
+        try
+        {
+            result = regex.Replace(
+                Path.GetFileNameWithoutExtension(sample),
+                _fileNameReplacement.Text);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            SetFileNameHint(
+                "Invalid pattern: matching took too long; simplify the pattern.",
+                Theme.Error);
+            return;
+        }
+
+        if (result.Length == 0)
+        {
+            SetFileNameHint(
+                "The replacement removes the entire file name; keep at least one character.",
+                Theme.Error);
+            return;
+        }
+
+        int invalidIndex = result.IndexOfAny(Path.GetInvalidFileNameChars());
+        if (invalidIndex >= 0)
+        {
+            char invalid = result[invalidIndex];
+            SetFileNameHint(
+                $"The replacement produces '{invalid}', which is not allowed in file names.",
+                Theme.Error);
+            return;
+        }
+
+        SetFileNameHint(
+            $"Example: {sample} -> {result}{Path.GetExtension(sample)}",
+            Theme.Accent);
+    }
+
+    private void SetFileNameHint(string text, Color color)
+    {
+        _fileNameHint.Text = text;
+        _fileNameHint.ForeColor = color;
+        _toolTip.SetToolTip(_fileNameHint, text);
     }
 
     private Control BuildActions()
@@ -873,6 +1033,8 @@ internal sealed class MainForm : Form
 
         _inputField.Text = _settings.InputFolder ?? string.Empty;
         _outputField.Text = _settings.OutputFolder ?? string.Empty;
+        _fileNamePattern.Text = _settings.FileNamePattern ?? string.Empty;
+        _fileNameReplacement.Text = _settings.FileNameReplacement ?? string.Empty;
         _skipExisting.Checked = _settings.SkipExisting;
         _useGpu.Checked = _settings.UseGpu;
         SelectWorkers(_settings.Workers);
@@ -887,6 +1049,7 @@ internal sealed class MainForm : Form
 
         _suppressAutoSuggestion = false;
         _autoOutput = null;
+        UpdateFileNamePreview();
 
         if (string.IsNullOrWhiteSpace(_outputField.Text) &&
             !string.IsNullOrWhiteSpace(_inputField.Text))
@@ -939,6 +1102,15 @@ internal sealed class MainForm : Form
 
         _toolTip.SetToolTip(_inputField, "Type a path or drag a folder here. Subfolders are included.");
         _toolTip.SetToolTip(_outputField, "Type a path or drag a folder here. It is created if needed.");
+        _toolTip.SetToolTip(
+            _fileNamePattern,
+            "Optional .NET regular expression applied to each output file's base name " +
+            @"(the part before the extension). Example: ^Item\s+ turns " +
+            "'Item 0x12345.png' into '0x12345.png'. Extensions are preserved.");
+        _toolTip.SetToolTip(
+            _fileNameReplacement,
+            "Replacement text for the matched part of the file name. Leave empty to delete " +
+            "the match. Supports .NET substitutions such as $1 and ${name}.");
         _toolTip.SetToolTip(_browseInput, "Choose the folder containing images to upscale.");
         _toolTip.SetToolTip(_browseOutput, "Choose where upscaled images are written.");
         _toolTip.SetToolTip(_startButton, "Start the batch. The model loads on the first run.");
@@ -1396,6 +1568,26 @@ internal sealed class MainForm : Form
             return false;
         }
 
+        string fileNamePattern = _fileNamePattern.Text;
+        string fileNameReplacement = _fileNameReplacement.Text;
+        if (fileNamePattern.Length > 0)
+        {
+            try
+            {
+                _ = new Regex(
+                    fileNamePattern,
+                    RegexOptions.CultureInvariant,
+                    TimeSpan.FromSeconds(2));
+            }
+            catch (ArgumentException exception)
+            {
+                error =
+                    $"The file name pattern is not a valid regular expression: {exception.Message}";
+                focus = _fileNamePattern.InnerTextBox;
+                return false;
+            }
+        }
+
         int scale = _scaleButtons
             .Where(button => button.Checked)
             .Select(button => button.Tag is int value ? value : 4)
@@ -1416,6 +1608,8 @@ internal sealed class MainForm : Form
             UseGpu = _useGpu.Checked,
             SkipExisting = _skipExisting.Checked,
             Workers = SelectedWorkers,
+            FileNamePattern = fileNamePattern,
+            FileNameReplacement = fileNameReplacement,
         };
         return true;
     }
@@ -1448,6 +1642,8 @@ internal sealed class MainForm : Form
 
         _inputField.Enabled = !running;
         _outputField.Enabled = !running;
+        _fileNamePattern.Enabled = !running;
+        _fileNameReplacement.Enabled = !running;
         _browseInput.Enabled = !running;
         _browseOutput.Enabled = !running;
         _skipExisting.Enabled = !running;
@@ -1869,6 +2065,8 @@ internal sealed class MainForm : Form
     {
         _settings.InputFolder = _inputField.Text.Trim();
         _settings.OutputFolder = _outputField.Text.Trim();
+        _settings.FileNamePattern = _fileNamePattern.Text;
+        _settings.FileNameReplacement = _fileNameReplacement.Text;
         _settings.SkipExisting = _skipExisting.Checked;
         _settings.UseGpu = _useGpu.Checked;
         _settings.Workers = SelectedWorkers;

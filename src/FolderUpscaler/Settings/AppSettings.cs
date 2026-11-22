@@ -10,6 +10,10 @@ internal sealed class AppSettings
 
     public string OutputFolder { get; set; } = string.Empty;
 
+    public string FileNamePattern { get; set; } = string.Empty;
+
+    public string FileNameReplacement { get; set; } = string.Empty;
+
     public int Scale { get; set; } = 4;
 
     public bool SkipExisting { get; set; } = true;
@@ -24,7 +28,7 @@ internal sealed class AppSettings
 
     public int WindowWidth { get; set; } = 1000;
 
-    public int WindowHeight { get; set; } = 780;
+    public int WindowHeight { get; set; } = 900;
 
     public bool Maximized { get; set; }
 
@@ -56,6 +60,10 @@ internal sealed class AppSettings
             }
 
             settings.Workers = Math.Clamp(settings.Workers, 0, MaxWorkers);
+
+            // JSON null is possible for these optional text settings.
+            settings.FileNamePattern = settings.FileNamePattern ?? string.Empty;
+            settings.FileNameReplacement = settings.FileNameReplacement ?? string.Empty;
 
             return settings;
         }

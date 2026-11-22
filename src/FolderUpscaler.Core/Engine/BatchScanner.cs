@@ -3,7 +3,11 @@ namespace FolderUpscaler.Core.Engine;
 /// <summary>
 /// One source file selected for processing.
 /// </summary>
-internal sealed record BatchFile(string SourcePath, string RelativePath, string DestinationPath);
+internal sealed record BatchFile(
+    string SourcePath,
+    string RelativePath,
+    string DestinationRelativePath,
+    string DestinationPath);
 
 /// <summary>
 /// Result of scanning an input folder.
@@ -15,7 +19,11 @@ internal sealed record ScanResult(IReadOnlyList<BatchFile> Files, int SkippedCou
 /// </summary>
 internal static class BatchScanner
 {
-    public static ScanResult Scan(string inputRoot, string outputRoot, bool skipExisting)
+    public static ScanResult Scan(
+        string inputRoot,
+        string outputRoot,
+        bool skipExisting,
+        FileNameRenamer? renamer = null)
     {
         var options = new EnumerationOptions
         {
@@ -30,6 +38,7 @@ internal static class BatchScanner
                               Path.DirectorySeparatorChar;
 
         var files = new List<BatchFile>();
+        var destinations = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         int skipped = 0;
 
         foreach (string path in Directory.EnumerateFiles(inputRoot, "*", options))
@@ -70,14 +79,41 @@ internal static class BatchScanner
                 continue;
             }
 
-            string destinationPath = Path.Combine(outputRoot, relativePath);
+            string directory = Path.GetDirectoryName(relativePath) ?? string.Empty;
+            string outputFileName = renamer is null
+                ? Path.GetFileName(relativePath)
+                : renamer.Rename(Path.GetFileName(relativePath));
+            string destinationRelativePath = directory.Length == 0
+                ? outputFileName
+                : Path.Combine(directory, outputFileName);
+
+            if (!IsSafeRelativePath(destinationRelativePath))
+            {
+                throw new InvalidOperationException(
+                    $"Renaming the input file '{relativePath}' produced an unsafe " +
+                    $"destination path '{destinationRelativePath}'.");
+            }
+
+            string destinationPath = Path.Combine(outputRoot, destinationRelativePath);
             if (skipExisting && File.Exists(destinationPath))
             {
                 skipped++;
                 continue;
             }
 
-            files.Add(new BatchFile(fullPath, relativePath, destinationPath));
+            if (!destinations.TryAdd(destinationRelativePath, relativePath))
+            {
+                throw new InvalidOperationException(
+                    $"Filename pattern maps multiple input files to the same output file " +
+                    $"'{destinationRelativePath}': '{destinations[destinationRelativePath]}' " +
+                    $"and '{relativePath}'. Adjust the pattern or replacement.");
+            }
+
+            files.Add(new BatchFile(
+                fullPath,
+                relativePath,
+                destinationRelativePath,
+                destinationPath));
         }
 
         files.Sort(static (a, b) => StringComparer.Ordinal.Compare(a.RelativePath, b.RelativePath));

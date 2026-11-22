@@ -3,7 +3,7 @@ namespace FolderUpscaler.Core.Engine;
 /// <summary>
 /// Full paths that have passed request validation.
 /// </summary>
-internal sealed record ValidatedBatch(string InputRoot, string OutputRoot);
+internal sealed record ValidatedBatch(string InputRoot, string OutputRoot, FileNameRenamer? Renamer);
 
 /// <summary>
 /// Validates a <see cref="BatchRequest"/> synchronously before any background work begins.
@@ -63,7 +63,19 @@ internal static class BatchValidator
                 nameof(request));
         }
 
-        return new ValidatedBatch(inputRoot, outputRoot);
+        FileNameRenamer? renamer;
+        try
+        {
+            renamer = FileNameRenamer.Create(
+                request.FileNamePattern,
+                request.FileNameReplacement ?? string.Empty);
+        }
+        catch (ArgumentException ex)
+        {
+            throw new ArgumentException(ex.Message, nameof(request), ex);
+        }
+
+        return new ValidatedBatch(inputRoot, outputRoot, renamer);
     }
 
     private static string GetFullPath(string path, string label)

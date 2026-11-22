@@ -9,6 +9,7 @@ internal sealed class InputField : Panel
     private readonly TextBox _textBox;
     private bool _focused;
     private bool _dragOver;
+    private bool _allowFolderDrop = true;
 
     public InputField()
     {
@@ -48,8 +49,7 @@ internal sealed class InputField : Panel
 
         Controls.Add(_textBox);
 
-        AllowDrop = true;
-        _textBox.AllowDrop = true;
+        AllowFolderDrop = true;
         DragEnter += OnDragEnter;
         DragLeave += OnDragLeave;
         DragDrop += OnDragDrop;
@@ -61,6 +61,25 @@ internal sealed class InputField : Panel
     }
 
     public event Action<string>? FolderDropped;
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool AllowFolderDrop
+    {
+        get => _allowFolderDrop;
+        set
+        {
+            _allowFolderDrop = value;
+            AllowDrop = value;
+            _textBox.AllowDrop = value;
+
+            if (!value)
+            {
+                _dragOver = false;
+            }
+
+            Invalidate();
+        }
+    }
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string PlaceholderText
@@ -161,7 +180,10 @@ internal sealed class InputField : Panel
 
     private void OnDragEnter(object? sender, DragEventArgs e)
     {
-        if (!Enabled || _textBox.ReadOnly || !TryGetDroppedFolder(e.Data, out _))
+        if (!_allowFolderDrop ||
+            !Enabled ||
+            _textBox.ReadOnly ||
+            !TryGetDroppedFolder(e.Data, out _))
         {
             e.Effect = DragDropEffects.None;
             return;
@@ -183,7 +205,7 @@ internal sealed class InputField : Panel
         _dragOver = false;
         Invalidate();
 
-        if (!Enabled || !TryGetDroppedFolder(e.Data, out string? folder))
+        if (!_allowFolderDrop || !Enabled || !TryGetDroppedFolder(e.Data, out string? folder))
         {
             return;
         }

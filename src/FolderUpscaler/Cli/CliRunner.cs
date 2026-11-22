@@ -139,6 +139,12 @@ internal static class CliRunner
             sink.WriteLine(
                 $"Device:         {(options.UseGpu ? "GPU (DirectML, automatic CPU fallback)" : "CPU (forced)")}");
             sink.WriteLine($"Existing files: {(options.SkipExisting ? "skip" : "overwrite")}");
+            if (!string.IsNullOrEmpty(options.RenamePattern))
+            {
+                sink.WriteLine(
+                    $"Rename:         /{options.RenamePattern}/ -> \"{options.RenameReplacement}\"");
+            }
+
             sink.WriteLine($"Model:          {AppInfo.ModelName} (embedded)");
             if (logPath is not null)
             {
@@ -156,6 +162,8 @@ internal static class CliRunner
                 UseGpu = options.UseGpu,
                 SkipExisting = options.SkipExisting,
                 Workers = options.Workers,
+                FileNamePattern = options.RenamePattern,
+                FileNameReplacement = options.RenameReplacement,
             };
 
             var log = new InlineProgress<string>(sink.WriteEngineLog);
@@ -310,6 +318,34 @@ internal static class CliRunner
                     options.LogPath = log;
                     break;
 
+                case "--rename-pattern":
+                    if (!TryReadValue(
+                            args,
+                            ref index,
+                            "--rename-pattern",
+                            out string? renamePattern,
+                            out error))
+                    {
+                        return false;
+                    }
+
+                    options.RenamePattern = renamePattern;
+                    break;
+
+                case "--rename-replacement":
+                    if (!TryReadValue(
+                            args,
+                            ref index,
+                            "--rename-replacement",
+                            out string? renameReplacement,
+                            out error))
+                    {
+                        return false;
+                    }
+
+                    options.RenameReplacement = renameReplacement ?? string.Empty;
+                    break;
+
                 case "--scale":
                     if (!TryReadValue(args, ref index, "--scale", out string? scaleText, out error))
                     {
@@ -393,15 +429,17 @@ internal static class CliRunner
         writer.WriteLine("  FolderUpscaler.exe --cli --input <folder> --output <folder> [options]");
         writer.WriteLine();
         writer.WriteLine("Options:");
-        writer.WriteLine("  --input <folder>   Folder to scan recursively (required)");
-        writer.WriteLine("  --output <folder>  Destination folder (required)");
-        writer.WriteLine("  --scale 2|3|4      Upscale factor (default: 4)");
-        writer.WriteLine("  --workers 0..64    Files/tiles processed in parallel; 0 = Auto (default: 0)");
-        writer.WriteLine("  --cpu              Force CPU instead of DirectML GPU");
-        writer.WriteLine("  --overwrite        Re-process files that already exist");
-        writer.WriteLine("  --log <file>       Also write logs to a UTF-8 text file");
-        writer.WriteLine("  --help             Show this help");
-        writer.WriteLine("  --version          Show the version");
+        writer.WriteLine("  --input <folder>               Folder to scan recursively (required)");
+        writer.WriteLine("  --output <folder>              Destination folder (required)");
+        writer.WriteLine("  --scale 2|3|4                  Upscale factor (default: 4)");
+        writer.WriteLine("  --workers 0..64                Files/tiles processed in parallel; 0 = Auto (default: 0)");
+        writer.WriteLine("  --cpu                          Force CPU instead of DirectML GPU");
+        writer.WriteLine("  --overwrite                    Re-process files that already exist");
+        writer.WriteLine("  --log <file>                   Also write logs to a UTF-8 text file");
+        writer.WriteLine("  --rename-pattern <regex>       Regex find applied to output base names");
+        writer.WriteLine("  --rename-replacement <text>    Replacement text; omit to delete the match");
+        writer.WriteLine("  --help                         Show this help");
+        writer.WriteLine("  --version                      Show the version");
         writer.WriteLine();
         writer.WriteLine("Exit codes:");
         writer.WriteLine("  0  success (no failed files, not cancelled)");
@@ -413,6 +451,8 @@ internal static class CliRunner
         writer.WriteLine("  Existing destination files are skipped unless --overwrite is used.");
         writer.WriteLine("  GPU is the default and falls back to CPU automatically.");
         writer.WriteLine("  Workers: Auto uses 3 on GPU and 2 on CPU; 1-64 accepted; higher values use more RAM.");
+        writer.WriteLine("  --rename-pattern uses .NET regular expressions on the output base name; the");
+        writer.WriteLine("  extension is preserved. --rename-replacement supports $1 and ${name} substitutions.");
         writer.WriteLine("  This is a GUI-subsystem executable. In PowerShell, use Start-Process:");
         writer.WriteLine("    $p = Start-Process .\\FolderUpscaler.exe -Wait -PassThru -ArgumentList ...");
     }
@@ -424,6 +464,10 @@ internal static class CliRunner
         public string? Output { get; set; }
 
         public string? LogPath { get; set; }
+
+        public string? RenamePattern { get; set; }
+
+        public string RenameReplacement { get; set; } = string.Empty;
 
         public int Scale { get; set; } = 4;
 

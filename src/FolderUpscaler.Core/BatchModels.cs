@@ -36,6 +36,19 @@ public sealed record BatchRequest
     /// </summary>
     public int Workers { get; init; }
 
+    /// <summary>
+    /// Gets an optional regular expression applied to each input file's base name
+    /// (without extension) when building the destination file name.
+    /// Null or empty preserves the input name.
+    /// </summary>
+    public string? FileNamePattern { get; init; }
+
+    /// <summary>
+    /// Gets the replacement text used with <see cref="FileNamePattern"/>.
+    /// Supports .NET substitution syntax such as $1 and ${name}.
+    /// </summary>
+    public string FileNameReplacement { get; init; } = string.Empty;
+
     /// <summary>Gets the maximum supported explicit worker count.</summary>
     public const int MaxWorkers = 64;
 }

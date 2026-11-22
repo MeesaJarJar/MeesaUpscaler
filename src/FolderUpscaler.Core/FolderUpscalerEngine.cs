@@ -100,11 +100,22 @@ public sealed class FolderUpscalerEngine : IDisposable
             }
         }
 
-        ScanResult scan = BatchScanner.Scan(batch.InputRoot, batch.OutputRoot, request.SkipExisting);
+        ScanResult scan = BatchScanner.Scan(
+            batch.InputRoot,
+            batch.OutputRoot,
+            request.SkipExisting,
+            batch.Renamer);
         int totalFiles = scan.Files.Count + scan.SkippedCount;
 
         Log($"Input: {batch.InputRoot}");
         Log($"Output: {batch.OutputRoot}");
+        if (batch.Renamer is not null)
+        {
+            Log(
+                $"Renaming output file names with /{request.FileNamePattern}/ -> " +
+                $"\"{request.FileNameReplacement}\".");
+        }
+
         Log($"Found {totalFiles} supported image(s); {scan.SkippedCount} already exist at the destination.");
 
         var reporter = new BatchProgressReporter(

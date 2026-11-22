@@ -93,8 +93,9 @@ Supported input extensions (case-insensitive):
 
 - Input is scanned recursively. The relative folder structure is mirrored in the
   output folder.
-- Filenames, extensions and formats are preserved; images are not converted to a
-  different format.
+- Output names, extensions and formats are preserved by default. An optional regex
+  find/replace (see below) can change output base names while preserving extensions;
+  images are never converted to a different format.
 - The output folder is created if it does not exist.
 - Existing destination files are skipped by default. Clear **Skip files that already
   exist** in the app, or use `--overwrite` on the CLI, to re-process them.
@@ -103,6 +104,23 @@ Supported input extensions (case-insensitive):
 - The input and output folders cannot be the same folder.
 - Files are written through a temporary file and moved into place, so an
   interrupted file does not leave a partial destination image behind.
+
+### Renaming output files
+
+The **File names** card applies an optional .NET regular expression to each output
+file's base name (the part before the extension). **Find (regex)** matches and
+**Replace with** substitutes; leave **Replace with** empty to delete the match. The
+extension and image format are never changed, so `Item 0x12345.png` with Find
+`^Item\s+` and an empty Replace becomes `0x12345.png`. .NET substitutions such as
+`$1` and `${name}` are supported in the replacement, and the card shows a live
+example using `Item 0x12345.png`.
+
+If two inputs map to the same output name, the run stops with an error instead of
+overwriting a file. Invalid patterns and replacements that produce an empty or
+invalid file name are reported before any image is processed.
+
+On the command line, the same rule is available as `--rename-pattern` and
+`--rename-replacement`.
 
 ## Output quality, metadata and limits
 
@@ -166,6 +184,8 @@ FolderUpscaler.exe --cli --input <folder> --output <folder> [options]
 | `--cpu` | Force CPU instead of DirectML GPU |
 | `--overwrite` | Re-process files that already exist |
 | `--log <file>` | Also write logs to a UTF-8 text file |
+| `--rename-pattern <regex>` | .NET regex applied to output base names (extension preserved) |
+| `--rename-replacement <text>` | Replacement text (`$1`, `${name}`); omit to delete the match |
 | `--help` | Show help |
 | `--version` | Show the version |
 
@@ -178,6 +198,9 @@ Examples:
 # Three workers, CPU only, overwrite existing outputs, keep a log
 .\FolderUpscaler.exe --cli --input "D:\Photos" --output "D:\Photos_upscaled" `
   --scale 3 --workers 3 --cpu --overwrite --log "D:\Photos_upscaled\run.log"
+
+# Strip a leading "Item " from output file names (omitted replacement deletes it)
+.\FolderUpscaler.exe --cli --input "D:\Photos" --output "D:\Photos_upscaled" --rename-pattern "^Item\s+"
 ```
 
 The CLI summary reports the execution mode, the requested worker setting, and the
@@ -269,6 +292,7 @@ MeesaUpscaler/
 |-- .github/workflows/                CI build and tagged release workflows
 |-- publish.ps1                       Single-file release build
 |-- FolderUpscaler.sln
+|-- CHANGELOG.md
 |-- CONTRIBUTING.md
 |-- LICENSE
 `-- THIRD-PARTY-NOTICES.txt
