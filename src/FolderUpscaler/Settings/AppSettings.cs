@@ -1,4 +1,5 @@
 using System.Text.Json;
+using FolderUpscaler.Core.Backends;
 
 namespace FolderUpscaler.Settings;
 
@@ -20,7 +21,13 @@ internal sealed class AppSettings
 
     public bool UseGpu { get; set; } = true;
 
+    public bool DownscaleToOriginal { get; set; }
+
     public int Workers { get; set; }
+
+    public BackendKind Backend { get; set; } = BackendKind.Esrgan;
+
+    public int Creativity { get; set; } = 4;
 
     public int WindowX { get; set; } = int.MinValue;
 
@@ -28,7 +35,10 @@ internal sealed class AppSettings
 
     public int WindowWidth { get; set; } = 1000;
 
-    public int WindowHeight { get; set; } = 900;
+    public int WindowHeight { get; set; } = 1016;
+
+    // Null for settings files written before layout versioning. New defaults set this to 3.
+    public int? LayoutVersion { get; set; }
 
     public bool Maximized { get; set; }
 
@@ -44,14 +54,14 @@ internal sealed class AppSettings
         {
             if (!File.Exists(SettingsPath))
             {
-                return new AppSettings();
+                return CreateDefault();
             }
 
             string json = File.ReadAllText(SettingsPath);
             AppSettings? settings = JsonSerializer.Deserialize<AppSettings>(json);
             if (settings is null)
             {
-                return new AppSettings();
+                return CreateDefault();
             }
 
             if (settings.Scale is not (2 or 3 or 4))
@@ -60,6 +70,26 @@ internal sealed class AppSettings
             }
 
             settings.Workers = Math.Clamp(settings.Workers, 0, MaxWorkers);
+
+            if (!Enum.IsDefined(settings.Backend))
+            {
+                settings.Backend = BackendKind.Esrgan;
+            }
+
+            settings.Creativity = Math.Clamp(settings.Creativity, 0, 8);
+
+            // Grow layouts saved before the taller File names/options UI by 10% once.
+            if (settings.LayoutVersion is null or < 2)
+            {
+                settings.WindowHeight = (int)Math.Ceiling(settings.WindowHeight * 1.10);
+            }
+
+            // The Options card grew once more for the model selector. Its existing saved size
+            // already clears the new minimum, so keep the user's window size untouched.
+            if (settings.LayoutVersion is null or < 3)
+            {
+                settings.LayoutVersion = 3;
+            }
 
             // JSON null is possible for these optional text settings.
             settings.FileNamePattern = settings.FileNamePattern ?? string.Empty;
@@ -70,9 +100,11 @@ internal sealed class AppSettings
         catch
         {
             // Corrupt or unreadable settings are never fatal: fall back to defaults.
-            return new AppSettings();
+            return CreateDefault();
         }
     }
+
+    private static AppSettings CreateDefault() => new() { LayoutVersion = 3 };
 
     public void Save()
     {

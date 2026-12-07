@@ -70,6 +70,38 @@ public sealed class IntegrationTests
         Assert.Contains(logs, line => line.StartsWith("OK tiny.png (32x32 -> ", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task DownscaleToOriginal_ProducesSourceDimensions()
+    {
+        using var temp = new TempDirectory("downscale-original");
+        string input = temp.CreateSubdirectory("in");
+        string output = Path.Combine(temp.Path, "out");
+        string source = Path.Combine(input, "original.png");
+        TestImages.SaveGradientPng(source, 48, 32);
+
+        var logs = new List<string>();
+        BatchResult result = await RunAsync(
+            input,
+            output,
+            scale: 4,
+            skipExisting: false,
+            log: new InlineProgress<string>(logs.Add),
+            downscaleToOriginal: true);
+
+        Assert.Equal(1, result.ProcessedFiles);
+        Assert.Equal(0, result.FailedFiles);
+
+        string destination = Path.Combine(output, "original.png");
+        Assert.True(File.Exists(destination));
+
+        using var image = Image.Load<Rgba32>(destination);
+        Assert.Equal(48, image.Width);
+        Assert.Equal(32, image.Height);
+        Assert.Contains(
+            logs,
+            line => line.Contains("original resolution", StringComparison.OrdinalIgnoreCase));
+    }
+
     [Theory]
     [InlineData(".png", "PNG")]
     [InlineData(".webp", "WEBP")]
@@ -376,7 +408,8 @@ public sealed class IntegrationTests
         int scale,
         bool skipExisting,
         IProgress<BatchProgress>? progress = null,
-        IProgress<string>? log = null)
+        IProgress<string>? log = null,
+        bool downscaleToOriginal = false)
     {
         return _fixture.Engine.UpscaleFolderAsync(
             new BatchRequest
@@ -384,6 +417,7 @@ public sealed class IntegrationTests
                 InputFolder = input,
                 OutputFolder = output,
                 Scale = scale,
+                DownscaleToOriginal = downscaleToOriginal,
                 UseGpu = false,
                 SkipExisting = skipExisting,
             },

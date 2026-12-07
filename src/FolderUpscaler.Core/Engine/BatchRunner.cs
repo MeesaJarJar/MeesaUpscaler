@@ -1,4 +1,7 @@
+using System.Diagnostics;
+using FolderUpscaler.Core.Backends;
 using SixLabors.ImageSharp;
+using SixLabors.ImageSharp.PixelFormats;
 
 namespace FolderUpscaler.Core.Engine;
 
@@ -8,7 +11,7 @@ namespace FolderUpscaler.Core.Engine;
 internal sealed record BatchRunOutcome(int CompletedFiles, int FailedFiles, bool Cancelled);
 
 /// <summary>
-/// Groups files by a memory budget, builds tile jobs, and runs them on a bounded worker pool.
+/// Groups files by a memory budget and processes whole files on a bounded worker pool.
 /// </summary>
 internal sealed class BatchRunner
 {
@@ -16,7 +19,7 @@ internal sealed class BatchRunner
     // run together while a near-limit image still fits and runs mostly on its own.
     private const long GroupOutputPixelBudget = 300_000_000;
 
-    private readonly OnnxTileUpscaler _upscaler;
+    private readonly IUpscaleBackend _backend;
     private readonly int _scale;
     private readonly int _workers;
     private readonly BatchProgressReporter _reporter;
@@ -24,14 +27,14 @@ internal sealed class BatchRunner
     private readonly CancellationToken _cancellationToken;
 
     public BatchRunner(
-        OnnxTileUpscaler upscaler,
+        IUpscaleBackend backend,
         int scale,
         int workers,
         BatchProgressReporter reporter,
         Action<string> log,
         CancellationToken cancellationToken)
     {
-        _upscaler = upscaler;
+        _backend = backend;
         _scale = scale;
         _workers = workers;
         _reporter = reporter;
@@ -151,282 +154,84 @@ internal sealed class BatchRunner
 
     private bool ProcessGroup(List<BatchFile> group)
     {
-        var jobs = new List<ImageFileJob>(group.Count);
-        var jobsSync = new object();
-
-        void Decode(BatchFile file)
+        var options = new ParallelOptions
         {
-            if (_cancellationToken.IsCancellationRequested)
-            {
-                return;
-            }
-
-            _reporter.FileStarted(file.RelativePath);
-
-            try
-            {
-                ImageFileJob job = ImageFileProcessor.Open(
-                    file,
-                    _scale,
-                    _log,
-                    _cancellationToken);
-
-                lock (jobsSync)
-                {
-                    jobs.Add(job);
-                }
-            }
-            catch (OperationCanceledException)
-            {
-                _reporter.FileAbandoned(file.RelativePath);
-            }
-            catch (Exception ex)
-            {
-                _log($"FAILED {file.RelativePath}: {ErrorText.Describe(ex)}");
-                _reporter.FileFinished(file.RelativePath, success: false);
-            }
-        }
+            MaxDegreeOfParallelism = _workers,
+            CancellationToken = _cancellationToken,
+        };
 
         try
         {
             if (_workers == 1)
             {
-                // Explicit Workers=1 keeps the original file-by-file decode order.
+                // Explicit Workers=1 keeps the original file-by-file order.
                 foreach (BatchFile file in group)
                 {
-                    Decode(file);
+                    ProcessFile(file);
                 }
             }
             else
             {
-                // Header reads and decodes are independent; overlap them up to the same
-                // worker bound used for tiles. Failures are isolated per file.
-                Parallel.ForEach(
-                    group,
-                    new ParallelOptions { MaxDegreeOfParallelism = _workers },
-                    Decode);
+                Parallel.ForEach(group, options, ProcessFile);
             }
 
-            if (jobs.Count == 0)
-            {
-                return _cancellationToken.IsCancellationRequested;
-            }
-
-            if (_cancellationToken.IsCancellationRequested)
-            {
-                foreach (ImageFileJob job in jobs)
-                {
-                    CleanupJob(job);
-                }
-
-                return true;
-            }
-
-            int tileCount = 0;
-            foreach (ImageFileJob job in jobs)
-            {
-                tileCount += job.Tiles.Length;
-            }
-
-            var tileJobs = new TileJob[tileCount];
-            int cursor = 0;
-            foreach (ImageFileJob job in jobs)
-            {
-                foreach (TilePlan tile in job.Tiles)
-                {
-                    tileJobs[cursor++] = new TileJob(job, tile);
-                }
-            }
-
-            var options = new ParallelOptions
-            {
-                MaxDegreeOfParallelism = _workers,
-                CancellationToken = _cancellationToken,
-            };
-
-            bool cancelled = false;
-            try
-            {
-                Parallel.ForEach(
-                    tileJobs,
-                    options,
-                    static () => new TileBuffers(),
-                    (tileJob, _, buffers) =>
-                    {
-                        ProcessTile(tileJob, buffers);
-                        return buffers;
-                    },
-                    static _ => { });
-            }
-            catch (OperationCanceledException)
-            {
-                cancelled = true;
-            }
-            finally
-            {
-                foreach (ImageFileJob job in jobs)
-                {
-                    CleanupJob(job);
-                }
-            }
-
-            return cancelled || _cancellationToken.IsCancellationRequested;
+            return _cancellationToken.IsCancellationRequested;
         }
-        finally
+        catch (OperationCanceledException)
         {
-            // Idempotent: finalization/cleanup normally disposes each job already.
-            foreach (ImageFileJob job in jobs)
-            {
-                job.Dispose();
-            }
+            return true;
         }
     }
 
-    private void ProcessTile(TileJob tileJob, TileBuffers buffers)
+    private void ProcessFile(BatchFile file)
     {
-        ImageFileJob job = tileJob.Job;
-        EngineDiagnostics.TileStarted();
-
-        try
-        {
-            if (Volatile.Read(ref job.Failed) != 0 ||
-                _cancellationToken.IsCancellationRequested)
-            {
-                return;
-            }
-
-            try
-            {
-                ImageFileProcessor.ProcessTile(
-                    job,
-                    tileJob.Tile,
-                    buffers,
-                    _upscaler,
-                    _scale);
-
-                int done = Interlocked.Increment(ref job.TilesDone);
-                _reporter.TileProgress(job.File.RelativePath, done, job.Tiles.Length);
-            }
-            catch (Exception ex)
-            {
-                if (Interlocked.Exchange(ref job.Failed, 1) == 0)
-                {
-                    job.SetFailureMessage(ErrorText.Describe(ex));
-                }
-            }
-        }
-        finally
-        {
-            EngineDiagnostics.TileFinished();
-
-            if (Interlocked.Decrement(ref job.RemainingTiles) == 0)
-            {
-                FinalizeJob(job);
-            }
-        }
-    }
-
-    private void FinalizeJob(ImageFileJob job)
-    {
-        if (Interlocked.Exchange(ref job.Finalized, 1) != 0)
+        if (_cancellationToken.IsCancellationRequested)
         {
             return;
         }
 
-        bool failed = Volatile.Read(ref job.Failed) != 0;
-        bool complete =
-            !failed &&
-            Volatile.Read(ref job.TilesDone) == job.Tiles.Length;
+        _reporter.FileStarted(file.RelativePath);
+        var watch = Stopwatch.StartNew();
+        Image<Rgba32>? source = null;
+        Image<Rgba32>? output = null;
 
-        if (!complete)
-        {
-            try
-            {
-                if (failed)
-                {
-                    _log(
-                        $"FAILED {job.File.RelativePath}: " +
-                        $"{job.FailureMessage ?? "tile processing failed"}");
-                    _reporter.FileFinished(job.File.RelativePath, success: false);
-                }
-                else
-                {
-                    _reporter.FileAbandoned(job.File.RelativePath);
-                }
-            }
-            finally
-            {
-                job.Dispose();
-            }
-
-            return;
-        }
-
-        FileProcessingInfo? info = null;
-        string? error = null;
         try
         {
-            info = ImageFileProcessor.FinishAndSave(job, _scale);
+            source = ImageFileProcessor.Decode(file, _scale, _log, _cancellationToken);
+            _reporter.FileProgress(file.RelativePath, 1, 3);
+
+            output = _backend.Upscale(source, _scale, _cancellationToken);
+            _reporter.FileProgress(file.RelativePath, 2, 3);
+
+            FileProcessingInfo processed = ImageFileProcessor.Save(source, output, file);
+
+            string renameNote = string.Equals(
+                    file.DestinationRelativePath,
+                    file.RelativePath,
+                    StringComparison.Ordinal)
+                ? string.Empty
+                : $" -> {file.DestinationRelativePath}";
+
+            _log(
+                $"OK {file.RelativePath}{renameNote} " +
+                $"({processed.SourceWidth}x{processed.SourceHeight} -> " +
+                $"{processed.OutputWidth}x{processed.OutputHeight}, " +
+                $"{watch.Elapsed.TotalSeconds:0.0}s)");
+            _reporter.FileFinished(file.RelativePath, success: true);
+        }
+        catch (OperationCanceledException)
+        {
+            _reporter.FileAbandoned(file.RelativePath);
         }
         catch (Exception ex)
         {
-            error = ErrorText.Describe(ex);
+            _log($"FAILED {file.RelativePath}: {ErrorText.Describe(ex)}");
+            _reporter.FileFinished(file.RelativePath, success: false);
         }
         finally
         {
-            job.Dispose();
-        }
-
-        if (info is { } processed)
-        {
-            string renameNote = string.Equals(
-                    job.File.DestinationRelativePath,
-                    job.File.RelativePath,
-                    StringComparison.Ordinal)
-                ? string.Empty
-                : $" -> {job.File.DestinationRelativePath}";
-
-            _log(
-                $"OK {job.File.RelativePath}{renameNote} " +
-                $"({processed.SourceWidth}x{processed.SourceHeight} -> " +
-                $"{processed.OutputWidth}x{processed.OutputHeight}, " +
-                $"{job.Watch.Elapsed.TotalSeconds:0.0}s)");
-            _reporter.FileFinished(job.File.RelativePath, success: true);
-        }
-        else
-        {
-            _log($"FAILED {job.File.RelativePath}: {error}");
-            _reporter.FileFinished(job.File.RelativePath, success: false);
+            output?.Dispose();
+            source?.Dispose();
         }
     }
-
-    private void CleanupJob(ImageFileJob job)
-    {
-        if (Interlocked.Exchange(ref job.Finalized, 1) != 0)
-        {
-            return;
-        }
-
-        try
-        {
-            if (Volatile.Read(ref job.Failed) != 0)
-            {
-                _log(
-                    $"FAILED {job.File.RelativePath}: " +
-                    $"{job.FailureMessage ?? "tile processing failed"}");
-                _reporter.FileFinished(job.File.RelativePath, success: false);
-            }
-            else
-            {
-                // Cancellation or an abandoned group: never save a partially tiled file.
-                _reporter.FileAbandoned(job.File.RelativePath);
-            }
-        }
-        finally
-        {
-            job.Dispose();
-        }
-    }
-
-    private readonly record struct TileJob(ImageFileJob Job, TilePlan Tile);
 }

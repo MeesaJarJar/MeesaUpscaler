@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using FolderUpscaler.Core;
+using FolderUpscaler.Core.Backends;
 
 namespace FolderUpscaler.Cli;
 
@@ -32,6 +33,12 @@ internal static class CliRunner
         {
             output.WriteLine($"{AppInfo.Title} {AppInfo.Version} (win-x64)");
             return ExitSuccess;
+        }
+
+        if (options.CreativitySpecified && options.Backend == BackendKind.Esrgan)
+        {
+            output.WriteLine(
+                $"Warning: --creativity {options.Creativity} is ignored for the Real-ESRGAN backend.");
         }
 
         if (string.IsNullOrWhiteSpace(options.Input) || string.IsNullOrWhiteSpace(options.Output))
@@ -134,10 +141,12 @@ internal static class CliRunner
             sink.WriteLine($"{AppInfo.Title} {AppInfo.Version}");
             sink.WriteLine($"Input:          {inputPath}");
             sink.WriteLine($"Output:         {outputPath}");
-            sink.WriteLine($"Scale:          {options.Scale}x");
-            sink.WriteLine($"Workers:        {DescribeWorkers(options.Workers)}");
             sink.WriteLine(
-                $"Device:         {(options.UseGpu ? "GPU (DirectML, automatic CPU fallback)" : "CPU (forced)")}");
+                $"Scale:          {(options.DownscaleToOriginal
+                    ? "1x (downscale to original resolution)"
+                    : $"{options.Scale}x")}");
+            sink.WriteLine($"Workers:        {DescribeWorkers(options.Workers)}");
+            sink.WriteLine($"Device:         {DescribeDevice(options)}");
             sink.WriteLine($"Existing files: {(options.SkipExisting ? "skip" : "overwrite")}");
             if (!string.IsNullOrEmpty(options.RenamePattern))
             {
@@ -145,7 +154,14 @@ internal static class CliRunner
                     $"Rename:         /{options.RenamePattern}/ -> \"{options.RenameReplacement}\"");
             }
 
-            sink.WriteLine($"Model:          {AppInfo.ModelName} (embedded)");
+            string modelLine = AppInfo.BackendDisplayName(options.Backend) +
+                (options.Backend == BackendKind.Kandinsky ? " (sidecar)" : " (embedded)");
+            if (options.Backend == BackendKind.Kandinsky)
+            {
+                modelLine += $", creativity {options.Creativity}";
+            }
+
+            sink.WriteLine($"Model:          {modelLine}");
             if (logPath is not null)
             {
                 sink.WriteLine($"Log file:       {logPath}");
@@ -159,11 +175,14 @@ internal static class CliRunner
                 InputFolder = inputPath,
                 OutputFolder = outputPath,
                 Scale = options.Scale,
+                DownscaleToOriginal = options.DownscaleToOriginal,
                 UseGpu = options.UseGpu,
                 SkipExisting = options.SkipExisting,
                 Workers = options.Workers,
                 FileNamePattern = options.RenamePattern,
                 FileNameReplacement = options.RenameReplacement,
+                Backend = options.Backend,
+                Creativity = options.Creativity,
             };
 
             var log = new InlineProgress<string>(sink.WriteEngineLog);
@@ -207,11 +226,15 @@ internal static class CliRunner
         string mode;
         if (result.UsedGpu)
         {
-            mode = "GPU (DirectML)";
+            mode = result.Backend == BackendKind.Kandinsky
+                ? "CUDA via sidecar"
+                : "GPU (DirectML)";
         }
         else if (result.ProcessedFiles + result.FailedFiles > 0)
         {
-            mode = options.UseGpu ? "CPU (GPU unavailable - see log)" : "CPU";
+            mode = result.Backend == BackendKind.Kandinsky
+                ? "CPU via sidecar"
+                : options.UseGpu ? "CPU (GPU unavailable - see log)" : "CPU";
         }
         else
         {
@@ -239,6 +262,15 @@ internal static class CliRunner
         sink.WriteLine(string.Empty);
         sink.WriteLine("Summary");
         sink.WriteLine($"  Result:     {outcome}");
+        string model = string.IsNullOrWhiteSpace(result.BackendName)
+            ? AppInfo.BackendDisplayName(options.Backend)
+            : result.BackendName;
+        if (options.Backend == BackendKind.Kandinsky)
+        {
+            model += $", creativity {options.Creativity}";
+        }
+
+        sink.WriteLine($"  Model:      {model}");
         sink.WriteLine($"  Total:      {result.TotalFiles}");
         sink.WriteLine($"  Processed:  {result.ProcessedFiles}");
         sink.WriteLine($"  Skipped:    {result.SkippedFiles}");
@@ -247,6 +279,10 @@ internal static class CliRunner
         sink.WriteLine($"  Mode:       {mode}");
         sink.WriteLine(
             $"  Workers:    {result.WorkersUsed} used ({DescribeWorkers(options.Workers)} requested)");
+        sink.WriteLine(
+            $"  Scale:      {(options.DownscaleToOriginal
+                ? "1x (original resolution)"
+                : $"{options.Scale}x")}");
         sink.WriteLine($"  Output:     {outputPath}");
     }
 
@@ -259,6 +295,13 @@ internal static class CliRunner
         workers == 0
             ? "Auto"
             : workers.ToString(CultureInfo.InvariantCulture);
+
+    private static string DescribeDevice(CliOptions options) =>
+        options.Backend == BackendKind.Kandinsky
+            ? "Sidecar (local Python; CUDA or CPU reported at run time)"
+            : options.UseGpu
+                ? "GPU (DirectML, automatic CPU fallback)"
+                : "CPU (forced)";
 
     private static bool TryParse(string[] args, out CliOptions options, out string? error)
     {
@@ -285,6 +328,10 @@ internal static class CliRunner
 
                 case "--cpu":
                     options.UseGpu = false;
+                    break;
+
+                case "--downscale-to-original":
+                    options.DownscaleToOriginal = true;
                     break;
 
                 case "--overwrite":
@@ -386,6 +433,54 @@ internal static class CliRunner
                     options.Workers = workers;
                     break;
 
+                case "--backend":
+                    if (!TryReadValue(args, ref index, "--backend", out string? backendText, out error))
+                    {
+                        return false;
+                    }
+
+                    if (string.Equals(backendText, "esrgan", StringComparison.OrdinalIgnoreCase))
+                    {
+                        options.Backend = BackendKind.Esrgan;
+                    }
+                    else if (string.Equals(backendText, "kandinsky", StringComparison.OrdinalIgnoreCase))
+                    {
+                        options.Backend = BackendKind.Kandinsky;
+                    }
+                    else
+                    {
+                        error = "--backend must be 'esrgan' or 'kandinsky'.";
+                        return false;
+                    }
+
+                    break;
+
+                case "--creativity":
+                    if (!TryReadValue(
+                            args,
+                            ref index,
+                            "--creativity",
+                            out string? creativityText,
+                            out error))
+                    {
+                        return false;
+                    }
+
+                    if (!int.TryParse(
+                            creativityText,
+                            NumberStyles.Integer,
+                            CultureInfo.InvariantCulture,
+                            out int creativity) ||
+                        creativity is < 0 or > 8)
+                    {
+                        error = "--creativity must be a value from 0 to 8.";
+                        return false;
+                    }
+
+                    options.Creativity = creativity;
+                    options.CreativitySpecified = true;
+                    break;
+
                 default:
                     error = $"Unknown option: {argument}";
                     return false;
@@ -432,8 +527,11 @@ internal static class CliRunner
         writer.WriteLine("  --input <folder>               Folder to scan recursively (required)");
         writer.WriteLine("  --output <folder>              Destination folder (required)");
         writer.WriteLine("  --scale 2|3|4                  Upscale factor (default: 4)");
+        writer.WriteLine("  --backend esrgan|kandinsky     Super-resolution engine (default: esrgan)");
+        writer.WriteLine("  --creativity 0..8              Kandinsky detail level; higher = more inventive (default: 4)");
         writer.WriteLine("  --workers 0..64                Files/tiles processed in parallel; 0 = Auto (default: 0)");
         writer.WriteLine("  --cpu                          Force CPU instead of DirectML GPU");
+        writer.WriteLine("  --downscale-to-original        Run native 4x, then downscale to source size (1x)");
         writer.WriteLine("  --overwrite                    Re-process files that already exist");
         writer.WriteLine("  --log <file>                   Also write logs to a UTF-8 text file");
         writer.WriteLine("  --rename-pattern <regex>       Regex find applied to output base names");
@@ -450,7 +548,11 @@ internal static class CliRunner
         writer.WriteLine("Notes:");
         writer.WriteLine("  Existing destination files are skipped unless --overwrite is used.");
         writer.WriteLine("  GPU is the default and falls back to CPU automatically.");
+        writer.WriteLine("  Kandinsky needs the local sidecar: run sidecar\\bootstrap.ps1 once, then it is");
+        writer.WriteLine("  spawned automatically. --creativity applies only to kandinsky (0-8, default 4);");
+        writer.WriteLine("  it is ignored with --backend esrgan.");
         writer.WriteLine("  Workers: Auto uses 3 on GPU and 2 on CPU; 1-64 accepted; higher values use more RAM.");
+        writer.WriteLine("  --downscale-to-original ignores --scale and saves at each image's original size.");
         writer.WriteLine("  --rename-pattern uses .NET regular expressions on the output base name; the");
         writer.WriteLine("  extension is preserved. --rename-replacement supports $1 and ${name} substitutions.");
         writer.WriteLine("  This is a GUI-subsystem executable. In PowerShell, use Start-Process:");
@@ -470,6 +572,14 @@ internal static class CliRunner
         public string RenameReplacement { get; set; } = string.Empty;
 
         public int Scale { get; set; } = 4;
+
+        public BackendKind Backend { get; set; } = BackendKind.Esrgan;
+
+        public int Creativity { get; set; } = 4;
+
+        public bool CreativitySpecified { get; set; }
+
+        public bool DownscaleToOriginal { get; set; }
 
         public int Workers { get; set; }
 

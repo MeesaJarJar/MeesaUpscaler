@@ -190,7 +190,7 @@ internal sealed class AboutDialog : Form
             Font = _subtitleFont,
             ForeColor = Theme.Faint,
             BackColor = Color.Transparent,
-            Text = "Real-ESRGAN x4plus  ·  ONNX Runtime DirectML  ·  runs entirely on this PC",
+            Text = "Real-ESRGAN x4plus or Kandinsky ImageSR 2.0  ·  runs entirely on this PC",
             Margin = new Padding(0, 2, 0, 0),
         };
 
@@ -210,7 +210,13 @@ internal sealed class AboutDialog : Form
 
         return
             $"{AppInfo.Title} {AppInfo.Version}\r\n" +
-            "Real-ESRGAN 4x batch upscaling. Everything runs locally: no uploads, no network calls, no telemetry.\r\n\r\n" +
+            "Local batch upscaling. Nothing is uploaded and no telemetry is collected. " +
+            "Real-ESRGAN runs fully in-process; Kandinsky runs in a local sidecar over loopback.\r\n\r\n" +
+            "ENGINES\r\n" +
+            "  Real-ESRGAN x4plus     Embedded ONNX model on ONNX Runtime DirectML (CPU fallback).\r\n" +
+            "  Kandinsky ImageSR 2.0  Optional generative PyTorch sidecar; slower. Requires\r\n" +
+            @"                         sidecar\bootstrap.ps1 once, then it is spawned automatically.\r\n" +
+            "                         Sidecar code is MIT; the FLUX VAE component is Apache-2.0.\r\n\r\n" +
             $"{AppInfo.Title} is released under the MIT License.\r\n\r\n" +
             "------------------------------------------------------------------------------\r\n" +
             "APP LICENSE (MIT)\r\n" +

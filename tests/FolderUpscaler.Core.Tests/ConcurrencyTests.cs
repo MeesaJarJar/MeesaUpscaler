@@ -142,6 +142,50 @@ public sealed class ConcurrencyTests
     }
 
     [Fact]
+    public async Task FourSmallFiles_AtW4_NeverExceedPlannedTileWorkers()
+    {
+        using var temp = new TempDirectory("w4-tile-bound");
+        string input = temp.CreateSubdirectory("in");
+        string output = Path.Combine(temp.Path, "out");
+
+        // Each image is 2x2 core tiles, so four files would offer up to 16 tile runs to the
+        // scheduler. The backend must cap aggregate tile work at the planned worker count.
+        var files = new (string RelativePath, int Width, int Height)[]
+        {
+            ("a.png", 200, 200),
+            (Path.Combine("nested", "b.png"), 193, 260),
+            (Path.Combine("nested", "deep", "c.png"), 260, 193),
+            ("d.png", 210, 210),
+        };
+
+        foreach ((string relativePath, int width, int height) in files)
+        {
+            TestImages.SaveGradientPng(Path.Combine(input, relativePath), width, height);
+        }
+
+        using var engine = new FolderUpscalerEngine();
+        BatchResult result = await engine.UpscaleFolderAsync(
+            new BatchRequest
+            {
+                InputFolder = input,
+                OutputFolder = output,
+                Scale = 2,
+                UseGpu = false,
+                SkipExisting = false,
+                Workers = 4,
+            });
+
+        Assert.Equal(files.Length, result.ProcessedFiles);
+        Assert.Equal(4, result.WorkersUsed);
+        Assert.False(result.Cancelled);
+        Assert.Equal(16, EngineDiagnostics.TileRuns);
+        Assert.True(
+            EngineDiagnostics.MaxConcurrentTileWorkers <= 4,
+            $"Aggregate tile workers must not exceed the planned 4, " +
+            $"observed {EngineDiagnostics.MaxConcurrentTileWorkers}.");
+    }
+
+    [Fact]
     public async Task OneLargeImage_AtW4_MatchesW1BytesAndUsesMultipleTileWorkers()
     {
         using var temp = new TempDirectory("tile-concurrency");

@@ -1,3 +1,5 @@
+using FolderUpscaler.Core.Backends;
+
 namespace FolderUpscaler.Core.Engine;
 
 /// <summary>
@@ -38,6 +40,23 @@ internal static class BatchValidator
                 nameof(request),
                 request.Workers,
                 $"Workers must be 0 (Auto) or between 1 and {BatchRequest.MaxWorkers}.");
+        }
+
+        if (!Enum.IsDefined(request.Backend))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(request),
+                request.Backend,
+                $"{nameof(request.Backend)} must be {nameof(BackendKind.Esrgan)} or " +
+                $"{nameof(BackendKind.Kandinsky)}.");
+        }
+
+        if (request.Creativity is < 0 or > 8)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(request),
+                request.Creativity,
+                "Creativity must be between 0 and 8.");
         }
 
         string inputRoot = GetFullPath(request.InputFolder, "input");

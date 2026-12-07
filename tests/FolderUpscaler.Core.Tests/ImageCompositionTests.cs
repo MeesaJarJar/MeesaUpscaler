@@ -1,3 +1,4 @@
+using FolderUpscaler.Core.Backends;
 using FolderUpscaler.Core.Engine;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
@@ -36,7 +37,7 @@ public sealed class ImageCompositionTests
         int outputHeight = (tileY + coreHeight) * scale;
         using var output = new Image<Rgba32>(outputWidth, outputHeight, new Rgba32(0, 0, 255));
 
-        ImageFileProcessor.CopyCoreTile(
+        EsrganBackend.CopyCoreTile(
             modelTile,
             output,
             new TilePlan(tileX, tileY, coreWidth, coreHeight),
@@ -76,7 +77,7 @@ public sealed class ImageCompositionTests
         data[2 * plane] = 0.5f;
         data[1] = float.NaN;
 
-        using Image<Rgba32> image = ImageFileProcessor.CreateModelTileImage(data);
+        using Image<Rgba32> image = EsrganBackend.CreateModelTileImage(data);
 
         Assert.Equal(new Rgba32(0, 255, 128, 255), image[0, 0]);
         Assert.Equal(0, image[1, 0].B);

@@ -3,21 +3,27 @@ MEESAJARJAR'S MASS UPSCALER - THIRD-PARTY NOTICES
 
 MeesaJarJar's Mass Upscaler (repository: MeesaUpscaler) is a single-file Windows
 application that embeds the Real-ESRGAN x4plus ONNX model and uses ONNX Runtime
-with DirectML, Six Labors ImageSharp and the .NET runtime. The full license texts
-for those components are reproduced below. This file is also embedded in
-FolderUpscaler.exe and displayed in the app under "About & licenses".
+with DirectML, Six Labors ImageSharp and the .NET runtime. The optional Kandinsky
+ImageSR 2.0 engine is not embedded in that executable: it runs from the Python
+source in sidecar/ plus a locally installed environment and downloaded weights,
+described below. The full license texts for the bundled components are reproduced
+below. This file is also embedded in FolderUpscaler.exe and displayed in the app
+under "About & licenses".
 
 The application source itself is released under the MIT License; see LICENSE.
 
 Components and licenses at a glance:
 
-  Real-ESRGAN x4plus model (ONNX weights)  BSD 3-Clause
+  Real-ESRGAN x4plus model (ONNX weights)   BSD 3-Clause
   ONNX Runtime                              MIT
   DirectML                                  MIT (SDK code); Microsoft DirectML
                                             license terms apply to DirectML.dll
   Six Labors ImageSharp                     Six Labors Split License v1.0
                                             (Apache 2.0 option for this project)
-  .NET runtime and Windows Desktop runtime MIT
+  .NET runtime and Windows Desktop runtime  MIT
+  Kandinsky ImageSR 2.0 pipeline (vendored) MIT
+  Kandinsky ImageSR 2.0 model weights       MIT (downloaded, not redistributed)
+  FLUX.1-schnell VAE (Kandinsky bundle)     Apache 2.0
 
 Model provenance: the embedded ONNX file is a conversion of the official
 RealESRGAN_x4plus.pth release from https://github.com/xinntao/Real-ESRGAN.
@@ -310,4 +316,76 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 Project: https://github.com/dotnet/runtime
+
+------------------------------------------------------------------------------
+6. KANDINSKY IMAGESR 2.0 - INFERENCE PIPELINE (VENDORED) - MIT LICENSE
+------------------------------------------------------------------------------
+
+Kandinsky ImageSR 2.0 inference pipeline, vendored under
+sidecar/kandinsky_image_sr/ and used by the optional local sidecar.
+
+Copyright (c) 2026 gen-ai-team (Kandinsky Lab)
+
+Source: https://github.com/kandinskylab/kandinsky-image-sr
+License text: sidecar/LICENSE-KANDINSKY-IMAGESR
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+------------------------------------------------------------------------------
+7. KANDINSKY IMAGESR 2.0 - MODEL WEIGHTS - MIT LICENSE
+------------------------------------------------------------------------------
+
+Model: kandinskylab/Kandinsky-ImageSR-2.0
+Revision: a4c0b6cdb9456c7dca23771303d5059d8b610807
+Source: https://huggingface.co/kandinskylab/Kandinsky-ImageSR-2.0
+
+The model weights are licensed under the MIT License (the MIT text is
+reproduced in section 6). They are NOT redistributed with this application or
+repository. sidecar/bootstrap.ps1 downloads the pinned revision into
+%LOCALAPPDATA%\FolderUpscaler\models\kandinsky-imagesr on the user's machine.
+
+------------------------------------------------------------------------------
+8. FLUX.1-SCHNELL VAE (KANDINSKY BUNDLE) - APACHE LICENSE 2.0
+------------------------------------------------------------------------------
+
+The Kandinsky ImageSR 2.0 model bundle uses the FLUX.1-schnell VAE
+(AutoencoderKL), Copyright (c) Black Forest Labs.
+
+Source: https://huggingface.co/black-forest-labs/FLUX.1-schnell
+
+Licensed under the Apache License, Version 2.0. The full Apache 2.0 text is
+reproduced in section 4 above. The VAE is downloaded as part of the Kandinsky
+model bundle, not redistributed with the application.
+
+------------------------------------------------------------------------------
+9. OPTIONAL KANDINSKY PYTHON ENVIRONMENT - SEPARATE LICENSES
+------------------------------------------------------------------------------
+
+sidecar/bootstrap.ps1 creates a local Python virtual environment and installs
+the following packages from PyPI and the PyTorch CUDA 12.8 wheel index:
+torch, diffusers, transformers, accelerate, huggingface-hub, safetensors,
+Pillow, numpy and scipy. Each package is distributed under its own license;
+see the package metadata in the installed environment for the applicable
+texts.
+
+This environment is created on the user's machine and is NOT redistributed
+with the application or repository.
 

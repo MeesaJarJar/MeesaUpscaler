@@ -1,4 +1,5 @@
 using System.Reflection;
+using FolderUpscaler.Core.Backends;
 
 namespace FolderUpscaler;
 
@@ -6,8 +7,17 @@ internal static class AppInfo
 {
     public const string ProductName = "MeesaJarJarsMassUpscaler";
     public const string Title = "MeesaJarJar's Mass Upscaler";
-    public const string Subtitle = "Real-ESRGAN 4x batch upscaling — offline, local, private";
+    public const string Subtitle = "Local batch upscaling — offline, private";
     public const string ModelName = "Real-ESRGAN x4plus";
+
+    /// <summary>
+    /// Gets the user-facing name of a super-resolution backend.
+    /// </summary>
+    public static string BackendDisplayName(BackendKind backend) => backend switch
+    {
+        BackendKind.Kandinsky => "Kandinsky ImageSR 2.0",
+        _ => ModelName,
+    };
 
     private const string IconResourceName = "FolderUpscaler.app.ico";
     private const string LicenseResourceName = "FolderUpscaler.LICENSE.txt";

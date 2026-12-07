@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using FolderUpscaler.Core;
+using FolderUpscaler.Core.Backends;
 using FolderUpscaler.Settings;
 using FolderUpscaler.Ui.Controls;
 
@@ -14,8 +15,20 @@ internal sealed class MainForm : Form
     private const string WorkersToolTip =
         "Auto uses multiple files/tiles in parallel (GPU=3, CPU=2). " +
         "1-64 workers are allowed; higher values use more RAM. GPU inference uses up to 4 DirectML sessions.";
+    private const string ModelToolTip =
+        "Real-ESRGAN x4plus is the embedded ONNX model: fast and faithful. " +
+        "Kandinsky ImageSR 2.0 runs in a local Python sidecar: generative and slower, and needs " +
+        @"sidecar\bootstrap.ps1 once.";
+    private const string CreativityToolTip =
+        "Kandinsky only. Higher values allow more invented detail; lower values stay closer to " +
+        "the source image. Range 0 to 8.";
 
     private static readonly WorkerChoice[] WorkerChoices = CreateWorkerChoices();
+    private static readonly BackendChoice[] BackendChoices =
+    {
+        new("Real-ESRGAN x4plus — fast, faithful", BackendKind.Esrgan),
+        new("Kandinsky ImageSR 2.0 — generative, slower", BackendKind.Kandinsky),
+    };
 
     private readonly AppSettings _settings;
     private readonly UiFonts _fonts = new();
@@ -38,12 +51,18 @@ internal sealed class MainForm : Form
     private RoundedButton _openOutputButton = null!;
     private CheckBox _skipExisting = null!;
     private CheckBox _useGpu = null!;
+    private CheckBox _downscaleToOriginal = null!;
+    private Label _scaleLabel = null!;
+    private ComboBox _modelCombo = null!;
+    private NumericUpDown _creativityNumeric = null!;
+    private Label _optionsHint = null!;
     private ComboBox _workersCombo = null!;
     private RoundedProgressBar _progressBar = null!;
     private Label _percentLabel = null!;
     private Label _currentFileLabel = null!;
     private Label _countsLabel = null!;
     private Label _statusLabel = null!;
+    private Pill _modelPill = null!;
     private Pill _devicePill = null!;
     private RichTextBox _log = null!;
 
@@ -55,6 +74,7 @@ internal sealed class MainForm : Form
     private bool _closePromptActive;
     private bool _suppressAutoSuggestion;
     private bool _updatingOutput;
+    private bool _uiReady;
     private string? _autoOutput;
     private int _processedCount;
     private int _skippedCount;
@@ -95,8 +115,21 @@ internal sealed class MainForm : Form
         AppendLogLine(
             $"{AppInfo.Title} {AppInfo.Version} ready. Choose a folder, then start.",
             Theme.LogAccent);
+        _uiReady = true;
+        LogBackendPrivacyNotice();
+    }
+
+    /// <summary>
+    /// Logs the truthful local-processing notice for the selected backend. Real-ESRGAN never
+    /// leaves the process; Kandinsky talks to a loopback sidecar, so the older "no network calls"
+    /// wording would be misleading there.
+    /// </summary>
+    private void LogBackendPrivacyNotice()
+    {
         AppendLogLine(
-            "Model runs locally. No uploads, no network calls, no telemetry.",
+            SelectedBackend == BackendKind.Kandinsky
+                ? "Inference runs in a local sidecar on this PC. No uploads, no telemetry."
+                : "Model runs locally. No uploads, no network calls, no telemetry.",
             Theme.LogMuted);
     }
 
@@ -110,8 +143,8 @@ internal sealed class MainForm : Form
         BackColor = Theme.Background;
         ForeColor = Theme.Text;
         Text = AppInfo.Title;
-        Size = new Size(1000, 900);
-        MinimumSize = new Size(860, 780);
+        Size = new Size(1000, 1016);
+        MinimumSize = new Size(880, 884);
         StartPosition = FormStartPosition.CenterScreen;
         Icon = _formIcon;
         DoubleBuffered = true;
@@ -137,7 +170,7 @@ internal sealed class MainForm : Form
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // header
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 158F)); // folders
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 120F)); // options
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 146F)); // options
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 118F)); // file names
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 56F)); // actions
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 128F)); // progress
@@ -335,51 +368,53 @@ internal sealed class MainForm : Form
 
     private Control BuildOptionsCard()
     {
-        RoundedPanel card = CreateCard(110);
+        RoundedPanel card = CreateCard(136);
 
         var grid = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             BackColor = Theme.Card,
             ColumnCount = 1,
-            RowCount = 3,
+            RowCount = 4,
             Margin = Padding.Empty,
             Padding = Padding.Empty,
         };
 
         grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 22F));
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 40F));
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 24F));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 36F));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 36F));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 18F));
 
         Label title = CreateCardTitle("Options");
         grid.Controls.Add(title, 0, 0);
 
-        var row = new TableLayoutPanel
+        var upperRow = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             BackColor = Theme.Card,
-            ColumnCount = 2,
+            ColumnCount = 3,
             RowCount = 1,
             Margin = Padding.Empty,
             Padding = Padding.Empty,
         };
-        row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-        row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        row.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+        upperRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        upperRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        upperRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        upperRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
 
-        var line = new FlowLayoutPanel
+        var scaleLine = new FlowLayoutPanel
         {
-            Dock = DockStyle.Fill,
-            Height = 36,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Anchor = AnchorStyles.Top | AnchorStyles.Left,
             BackColor = Theme.Card,
             FlowDirection = FlowDirection.LeftToRight,
             WrapContents = false,
-            AutoSize = false,
             Margin = Padding.Empty,
             Padding = Padding.Empty,
         };
 
-        var scaleLabel = new Label
+        _scaleLabel = new Label
         {
             AutoSize = true,
             Font = _fonts.Body,
@@ -389,7 +424,7 @@ internal sealed class MainForm : Form
             Margin = new Padding(0, 9, 8, 0),
         };
 
-        line.Controls.Add(scaleLabel);
+        scaleLine.Controls.Add(_scaleLabel);
         foreach (int scale in new[] { 2, 3, 4 })
         {
             var segment = new SegmentButton
@@ -401,45 +436,10 @@ internal sealed class MainForm : Form
                 AccessibleName = $"{scale}x upscale",
             };
             _scaleButtons.Add(segment);
-            line.Controls.Add(segment);
+            scaleLine.Controls.Add(segment);
         }
 
-        line.Controls.Add(new Panel
-        {
-            Width = 18,
-            Height = 1,
-            BackColor = Theme.Card,
-            Margin = Padding.Empty,
-        });
-
-        _skipExisting = new CheckBox
-        {
-            AutoSize = true,
-            Font = _fonts.Body,
-            ForeColor = Theme.Text,
-            BackColor = Theme.Card,
-            Text = "Skip files that already exist",
-            Checked = true,
-            Margin = new Padding(0, 8, 22, 0),
-            AccessibleName = "Skip files that already exist",
-        };
-
-        _useGpu = new CheckBox
-        {
-            AutoSize = true,
-            Font = _fonts.Body,
-            ForeColor = Theme.Text,
-            BackColor = Theme.Card,
-            Text = "Use GPU (DirectML)",
-            Checked = true,
-            Margin = new Padding(0, 8, 0, 0),
-            AccessibleName = "Use GPU with DirectML",
-        };
-
-        line.Controls.Add(_skipExisting);
-        line.Controls.Add(_useGpu);
-
-        var workers = new FlowLayoutPanel
+        var backendRow = new FlowLayoutPanel
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
@@ -448,6 +448,47 @@ internal sealed class MainForm : Form
             FlowDirection = FlowDirection.LeftToRight,
             WrapContents = false,
             Margin = new Padding(16, 0, 0, 0),
+            Padding = Padding.Empty,
+        };
+
+        var modelLabel = new Label
+        {
+            AutoSize = true,
+            Font = _fonts.Body,
+            ForeColor = Theme.Text,
+            BackColor = Color.Transparent,
+            Text = "Model",
+            Margin = new Padding(0, 9, 8, 0),
+        };
+
+        _modelCombo = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            FlatStyle = FlatStyle.Flat,
+            Font = _fonts.Body,
+            ForeColor = Theme.Text,
+            BackColor = Theme.Card,
+            Width = 330,
+            Margin = new Padding(0, 5, 0, 0),
+            AccessibleName = "Super-resolution model",
+            AccessibleDescription = ModelToolTip,
+        };
+
+        foreach (BackendChoice choice in BackendChoices)
+        {
+            _modelCombo.Items.Add(choice);
+        }
+
+        _modelCombo.SelectedIndex = 0;
+
+        var workers = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            BackColor = Theme.Card,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            Margin = new Padding(18, 0, 0, 0),
             Padding = Padding.Empty,
         };
 
@@ -480,29 +521,162 @@ internal sealed class MainForm : Form
         }
 
         _workersCombo.SelectedIndex = 0;
-        _toolTip.SetToolTip(workersLabel, WorkersToolTip);
-        workers.Controls.Add(workersLabel);
-        workers.Controls.Add(_workersCombo);
-        row.Controls.Add(line, 0, 0);
-        row.Controls.Add(workers, 1, 0);
-        grid.Controls.Add(row, 0, 1);
 
-        var hint = new Label
+        backendRow.Controls.Add(modelLabel);
+        backendRow.Controls.Add(_modelCombo);
+        backendRow.Controls.Add(workersLabel);
+        backendRow.Controls.Add(_workersCombo);
+
+        upperRow.Controls.Add(scaleLine, 0, 0);
+        upperRow.Controls.Add(
+            new Panel { BackColor = Theme.Card, Margin = Padding.Empty },
+            1,
+            0);
+        upperRow.Controls.Add(backendRow, 2, 0);
+        grid.Controls.Add(upperRow, 0, 1);
+
+        var lowerRow = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            BackColor = Theme.Card,
+            ColumnCount = 3,
+            RowCount = 1,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty,
+        };
+        lowerRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        lowerRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        lowerRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        lowerRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+
+        var optionsLine = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Anchor = AnchorStyles.Top | AnchorStyles.Left,
+            BackColor = Theme.Card,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty,
+        };
+
+        _skipExisting = new CheckBox
+        {
+            AutoSize = true,
+            Font = _fonts.Body,
+            ForeColor = Theme.Text,
+            BackColor = Theme.Card,
+            Text = "Skip files that already exist",
+            Checked = true,
+            Margin = new Padding(0, 8, 22, 0),
+            AccessibleName = "Skip files that already exist",
+        };
+
+        _useGpu = new CheckBox
+        {
+            AutoSize = true,
+            Font = _fonts.Body,
+            ForeColor = Theme.Text,
+            BackColor = Theme.Card,
+            Text = "Use GPU (DirectML)",
+            Checked = true,
+            Margin = new Padding(0, 8, 22, 0),
+            AccessibleName = "Use GPU with DirectML",
+        };
+
+        _downscaleToOriginal = new CheckBox
+        {
+            AutoSize = true,
+            Font = _fonts.Body,
+            ForeColor = Theme.Text,
+            BackColor = Theme.Card,
+            Text = "Downscale to Original Resolution",
+            Checked = false,
+            Margin = new Padding(0, 8, 0, 0),
+            AccessibleName = "Downscale to Original Resolution",
+            AccessibleDescription =
+                "Runs the native 4x model, then downscales the output back to the source image's " +
+                "original width and height. The Scale selection is ignored.",
+        };
+        _downscaleToOriginal.CheckedChanged += (_, _) =>
+        {
+            UpdateScaleAvailability();
+            UpdateBackendControls();
+        };
+
+        optionsLine.Controls.Add(_skipExisting);
+        optionsLine.Controls.Add(_useGpu);
+        optionsLine.Controls.Add(_downscaleToOriginal);
+
+        var creativity = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Anchor = AnchorStyles.Top | AnchorStyles.Right,
+            BackColor = Theme.Card,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            Margin = new Padding(16, 0, 0, 0),
+            Padding = Padding.Empty,
+        };
+
+        var creativityLabel = new Label
+        {
+            AutoSize = true,
+            Font = _fonts.Body,
+            ForeColor = Theme.Text,
+            BackColor = Color.Transparent,
+            Text = "Creativity (0–8)",
+            Margin = new Padding(0, 9, 8, 0),
+        };
+
+        _creativityNumeric = new NumericUpDown
+        {
+            Minimum = 0,
+            Maximum = 8,
+            Value = 4,
+            Width = 52,
+            Font = _fonts.Body,
+            ForeColor = Theme.Text,
+            BackColor = Theme.Card,
+            BorderStyle = BorderStyle.FixedSingle,
+            TextAlign = HorizontalAlignment.Center,
+            Margin = new Padding(0, 5, 0, 0),
+            AccessibleName = "Kandinsky creativity (0 to 8)",
+            AccessibleDescription = CreativityToolTip,
+        };
+
+        creativity.Controls.Add(creativityLabel);
+        creativity.Controls.Add(_creativityNumeric);
+
+        lowerRow.Controls.Add(optionsLine, 0, 0);
+        lowerRow.Controls.Add(
+            new Panel { BackColor = Theme.Card, Margin = Padding.Empty },
+            1,
+            0);
+        lowerRow.Controls.Add(creativity, 2, 0);
+        grid.Controls.Add(lowerRow, 0, 2);
+
+        _optionsHint = new Label
         {
             AutoSize = false,
             Dock = DockStyle.Fill,
-            Height = 18,
             Font = _fonts.Small,
             ForeColor = Theme.Muted,
             BackColor = Color.Transparent,
-            Text = "The model is natively 4x; 2x and 3x are resized to the exact target. GPU falls back to CPU automatically - CPU is much slower.",
+            Text = string.Empty,
             TextAlign = ContentAlignment.MiddleLeft,
             AutoEllipsis = true,
-            Margin = new Padding(0, 4, 0, 0),
+            Margin = new Padding(0, 2, 0, 0),
         };
-        grid.Controls.Add(hint, 0, 2);
+        grid.Controls.Add(_optionsHint, 0, 3);
 
         card.Controls.Add(grid);
+
+        _modelCombo.SelectedIndexChanged += (_, _) => ModelSelectionChanged();
+        UpdateScaleAvailability();
+        UpdateBackendControls();
         return card;
     }
 
@@ -973,15 +1147,15 @@ internal sealed class MainForm : Form
             Padding = Padding.Empty,
         };
 
-        var modelPill = new Pill
+        _modelPill = new Pill
         {
             Font = _fonts.Badge,
-            Text = "Real-ESRGAN x4plus  ·  On-device",
+            Text = $"{AppInfo.BackendDisplayName(BackendKind.Esrgan)}  ·  On-device",
             FillColor = Theme.AccentSoft,
             BorderColor = Color.FromArgb(0xC7, 0xD2, 0xFE),
             TextColor = Color.FromArgb(0x37, 0x30, 0xA3),
             Margin = new Padding(0, 2, 8, 0),
-            AccessibleName = "Model: Real-ESRGAN x4plus, running on-device",
+            AccessibleName = $"Model: {AppInfo.BackendDisplayName(BackendKind.Esrgan)}, on-device",
         };
 
         _devicePill = new Pill
@@ -995,7 +1169,7 @@ internal sealed class MainForm : Form
             AccessibleName = "Execution mode",
         };
 
-        badges.Controls.Add(modelPill);
+        badges.Controls.Add(_modelPill);
         badges.Controls.Add(_devicePill);
 
         var aboutLink = new LinkLabel
@@ -1037,7 +1211,10 @@ internal sealed class MainForm : Form
         _fileNameReplacement.Text = _settings.FileNameReplacement ?? string.Empty;
         _skipExisting.Checked = _settings.SkipExisting;
         _useGpu.Checked = _settings.UseGpu;
+        _downscaleToOriginal.Checked = _settings.DownscaleToOriginal;
         SelectWorkers(_settings.Workers);
+        _creativityNumeric.Value = Math.Clamp(_settings.Creativity, 0, 8);
+        SelectBackend(_settings.Backend);
 
         SegmentButton? selected = _scaleButtons.FirstOrDefault(
             button => button.Tag is int scale && scale == _settings.Scale);
@@ -1050,6 +1227,9 @@ internal sealed class MainForm : Form
         _suppressAutoSuggestion = false;
         _autoOutput = null;
         UpdateFileNamePreview();
+        UpdateScaleAvailability();
+        UpdateBackendControls();
+        UpdateModelPill();
 
         if (string.IsNullOrWhiteSpace(_outputField.Text) &&
             !string.IsNullOrWhiteSpace(_inputField.Text))
@@ -1117,13 +1297,16 @@ internal sealed class MainForm : Form
         _toolTip.SetToolTip(_cancelButton, "Stop after the current tile. Files already saved are kept.");
         _toolTip.SetToolTip(_openOutputButton, "Open the output folder in Explorer.");
         _toolTip.SetToolTip(_skipExisting, "Leave files untouched when the destination already has that name.");
-        _toolTip.SetToolTip(_useGpu, "Use the GPU via DirectML. Automatically falls back to CPU.");
+        _toolTip.SetToolTip(
+            _downscaleToOriginal,
+            "Run the native 4x model, then downscale each result back to the image's original " +
+            "width and height. This produces a clearer version at the original resolution. " +
+            "The Scale selection is ignored while this is checked.");
         _toolTip.SetToolTip(_workersCombo, WorkersToolTip);
+        _toolTip.SetToolTip(_modelCombo, ModelToolTip);
+        _toolTip.SetToolTip(_creativityNumeric, CreativityToolTip);
         _toolTip.SetToolTip(_log, "Timestamped engine output. Select text and press Ctrl+C to copy.");
-        foreach (SegmentButton button in _scaleButtons)
-        {
-            _toolTip.SetToolTip(button, $"{button.Text} output size. The model is natively 4x.");
-        }
+        UpdateScaleTooltips();
     }
 
     private void MainFormOnShown(object? sender, EventArgs e)
@@ -1163,9 +1346,17 @@ internal sealed class MainForm : Form
             ? "Auto"
             : request.Workers.ToString(CultureInfo.InvariantCulture);
         string workersNoun = request.Workers == 1 ? "worker" : "workers";
+        string outputDescription = request.DownscaleToOriginal
+            ? "original-resolution (native 4x -> 1x)"
+            : $"{request.Scale}x";
+        string backendDescription = request.Backend == BackendKind.Kandinsky
+            ? $"{AppInfo.BackendDisplayName(request.Backend)} via the local Python sidecar " +
+              $"(creativity {request.Creativity})."
+            : $"{AppInfo.BackendDisplayName(request.Backend)} on " +
+              (request.UseGpu ? "GPU (DirectML, CPU fallback)." : "CPU.");
         AppendLogLine(
-            $"Starting {request.Scale}x batch with {workersLabel} {workersNoun}" +
-            (request.UseGpu ? " on GPU (DirectML, CPU fallback)." : " on CPU."),
+            $"Starting {outputDescription} batch with {workersLabel} {workersNoun} using " +
+            backendDescription,
             Theme.LogAccent);
 
         Task run = RunBatchAsync(request, cancellation);
@@ -1279,7 +1470,27 @@ internal sealed class MainForm : Form
         if (message.Contains("ready on", StringComparison.OrdinalIgnoreCase) ||
             message.Contains("Using cached", StringComparison.OrdinalIgnoreCase))
         {
-            if (message.Contains("on GPU", StringComparison.OrdinalIgnoreCase) ||
+            if (message.Contains("Kandinsky", StringComparison.OrdinalIgnoreCase))
+            {
+                string mode = ReadBackendMode(message) ?? "CPU";
+                if (mode.Contains("CUDA", StringComparison.OrdinalIgnoreCase))
+                {
+                    SetDevicePill(
+                        mode,
+                        Theme.SuccessSoft,
+                        Color.FromArgb(0x04, 0x78, 0x57),
+                        Color.FromArgb(0xA7, 0xF3, 0xD0));
+                }
+                else
+                {
+                    SetDevicePill(
+                        "CPU",
+                        Color.FromArgb(0xF8, 0xFA, 0xFC),
+                        Theme.Muted,
+                        Theme.Border);
+                }
+            }
+            else if (message.Contains("on GPU", StringComparison.OrdinalIgnoreCase) ||
                 message.Contains("GPU (DirectML", StringComparison.OrdinalIgnoreCase))
             {
                 SetDevicePill(
@@ -1308,6 +1519,35 @@ internal sealed class MainForm : Form
         {
             SetStatus("Nothing to do", Theme.Muted);
         }
+    }
+
+    private static string? ReadBackendMode(string message)
+    {
+        foreach (string marker in new[] { "ready on ", "backend on " })
+        {
+            int start = message.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+            if (start < 0)
+            {
+                continue;
+            }
+
+            start += marker.Length;
+            int end = message.IndexOf(" at ", start, StringComparison.OrdinalIgnoreCase);
+            if (end < 0)
+            {
+                end = message.IndexOf(" (", start, StringComparison.OrdinalIgnoreCase);
+            }
+
+            if (end < 0)
+            {
+                end = message.Length;
+            }
+
+            string mode = message[start..end].Trim().TrimEnd('.');
+            return mode.Length == 0 ? null : mode;
+        }
+
+        return null;
     }
 
     private void CompleteRun(
@@ -1352,15 +1592,32 @@ internal sealed class MainForm : Form
         UpdateCountsLabel(result.Elapsed);
 
         bool hadWork = result.ProcessedFiles + result.FailedFiles > 0;
-        bool gpuFallback = request.UseGpu && hadWork && !result.UsedGpu;
+        bool isKandinsky = result.Backend == BackendKind.Kandinsky;
+        bool gpuFallback = !isKandinsky && request.UseGpu && hadWork && !result.UsedGpu;
 
         if (result.UsedGpu)
         {
-            SetDevicePill(
-                "GPU · DirectML",
-                Theme.SuccessSoft,
-                Color.FromArgb(0x04, 0x78, 0x57),
-                Color.FromArgb(0xA7, 0xF3, 0xD0));
+            if (isKandinsky)
+            {
+                // The detailed "CUDA · <GPU>" label comes from the engine log; BatchResult only
+                // says whether the GPU was used, so keep the richer text when we already have it.
+                string text = _devicePill.Text.StartsWith("CUDA", StringComparison.OrdinalIgnoreCase)
+                    ? _devicePill.Text
+                    : "CUDA";
+                SetDevicePill(
+                    text,
+                    Theme.SuccessSoft,
+                    Color.FromArgb(0x04, 0x78, 0x57),
+                    Color.FromArgb(0xA7, 0xF3, 0xD0));
+            }
+            else
+            {
+                SetDevicePill(
+                    "GPU · DirectML",
+                    Theme.SuccessSoft,
+                    Color.FromArgb(0x04, 0x78, 0x57),
+                    Color.FromArgb(0xA7, 0xF3, 0xD0));
+            }
         }
         else if (gpuFallback)
         {
@@ -1423,7 +1680,8 @@ internal sealed class MainForm : Form
             _percentLabel.Text = "100%";
             SetStatus("Completed successfully", Theme.Success);
             _currentFileLabel.Text = result.WorkersUsed > 0
-                ? $"Finished ({(result.UsedGpu ? "GPU" : "CPU")}, {FormatWorkerCount(result.WorkersUsed)})"
+                ? $"Finished ({(result.UsedGpu ? (isKandinsky ? "CUDA" : "GPU") : "CPU")}, " +
+                  $"{FormatWorkerCount(result.WorkersUsed)})"
                 : "Finished";
         }
 
@@ -1454,11 +1712,21 @@ internal sealed class MainForm : Form
             : root.Message.Trim();
         AppendLogLine($"ERROR {message}", Theme.LogError);
 
+        string? hint = null;
+        if (message.Contains("python", StringComparison.OrdinalIgnoreCase) ||
+            message.Contains("sidecar", StringComparison.OrdinalIgnoreCase))
+        {
+            hint = @"Run sidecar\bootstrap.ps1 once; after that the app starts the Kandinsky " +
+                   "sidecar automatically.";
+            AppendLogLine($"Hint: {hint}", Theme.LogWarning);
+        }
+
         try
         {
             MessageBox.Show(
                 this,
                 $"The upscale could not be completed.\n\n{message}\n\n" +
+                (hint is null ? string.Empty : $"{hint}\n\n") +
                 "Details were added to the log.",
                 AppInfo.Title,
                 MessageBoxButtons.OK,
@@ -1608,8 +1876,11 @@ internal sealed class MainForm : Form
             UseGpu = _useGpu.Checked,
             SkipExisting = _skipExisting.Checked,
             Workers = SelectedWorkers,
+            DownscaleToOriginal = _downscaleToOriginal.Checked,
             FileNamePattern = fileNamePattern,
             FileNameReplacement = fileNameReplacement,
+            Backend = SelectedBackend,
+            Creativity = (int)_creativityNumeric.Value,
         };
         return true;
     }
@@ -1636,6 +1907,17 @@ internal sealed class MainForm : Form
         AppendLogLine("Cancellation requested.", Theme.LogWarning);
     }
 
+    private void UpdateScaleAvailability()
+    {
+        bool enabled = !_isRunning && !_downscaleToOriginal.Checked;
+        _scaleLabel.ForeColor = enabled ? Theme.Text : Theme.Faint;
+
+        foreach (SegmentButton button in _scaleButtons)
+        {
+            button.Enabled = enabled;
+        }
+    }
+
     private void SetRunningState(bool running)
     {
         _isRunning = running;
@@ -1648,11 +1930,11 @@ internal sealed class MainForm : Form
         _browseOutput.Enabled = !running;
         _skipExisting.Enabled = !running;
         _useGpu.Enabled = !running;
+        _downscaleToOriginal.Enabled = !running;
         _workersCombo.Enabled = !running;
-        foreach (SegmentButton button in _scaleButtons)
-        {
-            button.Enabled = !running;
-        }
+        _modelCombo.Enabled = !running;
+        UpdateScaleAvailability();
+        UpdateBackendControls();
 
         _startButton.Enabled = !running;
         _startButton.Text = running ? "Upscaling..." : "Start upscaling";
@@ -1691,6 +1973,9 @@ internal sealed class MainForm : Form
     private int SelectedWorkers =>
         _workersCombo.SelectedItem is WorkerChoice choice ? choice.Tag : 0;
 
+    private BackendKind SelectedBackend =>
+        _modelCombo.SelectedItem is BackendChoice choice ? choice.Tag : BackendKind.Esrgan;
+
     private void SelectWorkers(int workers)
     {
         foreach (object item in _workersCombo.Items)
@@ -1703,6 +1988,86 @@ internal sealed class MainForm : Form
         }
 
         _workersCombo.SelectedIndex = 0;
+    }
+
+    private void SelectBackend(BackendKind backend)
+    {
+        foreach (object item in _modelCombo.Items)
+        {
+            if (item is BackendChoice choice && choice.Tag == backend)
+            {
+                _modelCombo.SelectedItem = choice;
+                return;
+            }
+        }
+
+        _modelCombo.SelectedIndex = 0;
+    }
+
+    private void ModelSelectionChanged()
+    {
+        UpdateBackendControls();
+        UpdateModelPill();
+        UpdateScaleTooltips();
+
+        // Skip the initial selection made while the form is still being built; the constructor
+        // logs the notice once the log panel and title line exist.
+        if (_uiReady)
+        {
+            LogBackendPrivacyNotice();
+        }
+    }
+
+    private void UpdateBackendControls()
+    {
+        bool kandinsky = SelectedBackend == BackendKind.Kandinsky;
+        _creativityNumeric.Enabled = !_isRunning && kandinsky;
+
+        string downscaleNote = _downscaleToOriginal.Checked
+            ? "Downscale to original ignores Scale. "
+            : string.Empty;
+        _optionsHint.Text = downscaleNote + (kandinsky
+            ? "Kandinsky runs in a local Python sidecar (CUDA) and loads its model on first use. " +
+              "3x is native 4x, then Lanczos."
+            : "Real-ESRGAN runs embedded on DirectML (CPU fallback). 3x is native 4x, then Lanczos.");
+
+        _useGpu.Text = kandinsky ? "Prefer GPU (CUDA)" : "Use GPU (DirectML)";
+        _useGpu.AccessibleName = kandinsky ? "Prefer GPU with CUDA" : "Use GPU with DirectML";
+        _toolTip.SetToolTip(
+            _useGpu,
+            kandinsky
+                ? "Kandinsky always runs on CUDA in its local sidecar: it requires a CUDA GPU and " +
+                  "has no CPU fallback. This checkbox only affects Real-ESRGAN."
+                : "Use the GPU via DirectML. Automatically falls back to CPU.");
+    }
+
+    private void UpdateModelPill()
+    {
+        BackendKind backend = SelectedBackend;
+        string name = AppInfo.BackendDisplayName(backend);
+        string suffix = backend == BackendKind.Kandinsky
+            ? "On-device · local sidecar"
+            : "On-device";
+        _modelPill.Text = $"{name}  ·  {suffix}";
+        _modelPill.AccessibleName = $"Model: {name}, {suffix.ToLowerInvariant()}";
+    }
+
+    private void UpdateScaleTooltips()
+    {
+        bool kandinsky = SelectedBackend == BackendKind.Kandinsky;
+        foreach (SegmentButton button in _scaleButtons)
+        {
+            if (button.Tag is 3)
+            {
+                _toolTip.SetToolTip(
+                    button,
+                    "3x output. The model is natively 4x and the result is Lanczos-downscaled to 3x." +
+                    (kandinsky ? " Kandinsky is asked for its native 4x first." : string.Empty));
+                continue;
+            }
+
+            _toolTip.SetToolTip(button, $"{button.Text} output size. The model is natively 4x.");
+        }
     }
 
     private static string FormatWorkerCount(int workers) =>
@@ -2069,7 +2434,10 @@ internal sealed class MainForm : Form
         _settings.FileNameReplacement = _fileNameReplacement.Text;
         _settings.SkipExisting = _skipExisting.Checked;
         _settings.UseGpu = _useGpu.Checked;
+        _settings.DownscaleToOriginal = _downscaleToOriginal.Checked;
         _settings.Workers = SelectedWorkers;
+        _settings.Backend = SelectedBackend;
+        _settings.Creativity = (int)_creativityNumeric.Value;
 
         SegmentButton? selected = _scaleButtons.FirstOrDefault(button => button.Checked);
         if (selected?.Tag is int scale)
@@ -2158,6 +2526,11 @@ internal sealed class MainForm : Form
     }
 
     private sealed record WorkerChoice(string Text, int Tag)
+    {
+        public override string ToString() => Text;
+    }
+
+    private sealed record BackendChoice(string Text, BackendKind Tag)
     {
         public override string ToString() => Text;
     }

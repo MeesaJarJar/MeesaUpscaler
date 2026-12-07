@@ -1,18 +1,21 @@
 using System.Diagnostics;
+using FolderUpscaler.Core.Backends;
 using FolderUpscaler.Core.Engine;
 
 namespace FolderUpscaler.Core;
 
 /// <summary>
-/// Batch upscaler backed by the embedded Real-ESRGAN x4plus ONNX model.
+/// Batch upscaler that can run either the embedded Real-ESRGAN ONNX model or the
+/// Kandinsky ImageSR 2.0 sidecar.
 /// </summary>
 public sealed class FolderUpscalerEngine : IDisposable
 {
-    private const string ModelName = "Real-ESRGAN x4plus";
-
     private readonly SemaphoreSlim _runGate = new(1, 1);
 
-    private OnnxTileUpscaler? _upscaler;
+    private IUpscaleBackend? _backend;
+    private BackendKind _backendKind;
+    private bool _backendRequestedGpu;
+    private int _backendWorkers;
     private volatile bool _usedGpu;
     private bool _disposed;
 
@@ -30,7 +33,7 @@ public sealed class FolderUpscalerEngine : IDisposable
 
     /// <summary>
     /// Upscales every supported image below the input folder, mirroring relative paths.
-    /// Files and tiles are processed concurrently using the request's worker count.
+    /// Files are processed concurrently using the request's worker count.
     /// </summary>
     /// <exception cref="ArgumentException">A request value is invalid.</exception>
     /// <exception cref="DirectoryNotFoundException">The input folder does not exist.</exception>
@@ -109,6 +112,11 @@ public sealed class FolderUpscalerEngine : IDisposable
 
         Log($"Input: {batch.InputRoot}");
         Log($"Output: {batch.OutputRoot}");
+        if (request.DownscaleToOriginal)
+        {
+            Log("Output size: original resolution (native 4x result downscaled to 1x).");
+        }
+
         if (batch.Renamer is not null)
         {
             Log(
@@ -141,6 +149,8 @@ public sealed class FolderUpscalerEngine : IDisposable
                 Elapsed = runWatch.Elapsed,
                 UsedGpu = false,
                 WorkersUsed = 0,
+                Backend = request.Backend,
+                BackendName = BackendCatalog.DisplayName(request.Backend),
             };
         }
 
@@ -158,24 +168,38 @@ public sealed class FolderUpscalerEngine : IDisposable
                 Cancelled = true,
                 UsedGpu = false,
                 WorkersUsed = 0,
+                Backend = request.Backend,
+                BackendName = BackendCatalog.DisplayName(request.Backend),
             };
         }
 
         EngineDiagnostics.Reset();
 
-        int plannedWorkers = WorkerCount.Resolve(request.Workers, request.UseGpu);
-        OnnxTileUpscaler upscaler = GetOrCreateUpscaler(request.UseGpu, plannedWorkers, Log);
-        _usedGpu = upscaler.UsesGpu;
+        int plannedWorkers = WorkerCount.Resolve(request.Workers, request.UseGpu, request.Backend);
+        if (request.Backend == BackendKind.Kandinsky &&
+            request.Workers > WorkerCount.KandinskyMaxWorkers)
+        {
+            Log(
+                $"Kandinsky: using {plannedWorkers} file worker(s); " +
+                "inference is serialized on one GPU pipeline.");
+        }
 
-        int workers = WorkerCount.ResolveActual(request.Workers, upscaler.UsesGpu);
+        IUpscaleBackend backend = GetOrCreateBackend(
+            request.Backend,
+            request.UseGpu,
+            plannedWorkers,
+            request.Creativity,
+            Log);
+        _usedGpu = backend.UsesGpu;
+
+        int workers = WorkerCount.ResolveActual(request.Workers, backend.UsesGpu, request.Backend);
         string workerKind = request.Workers == 0 ? "Auto" : "explicit";
-        Log(upscaler.UsesGpu
-            ? $"Workers: {workers} ({workerKind}), GPU sessions: {upscaler.SessionCount}."
-            : $"Workers: {workers} ({workerKind}), CPU session: shared (serialized inference).");
+        LogWorkers(backend, workers, workerKind, Log);
 
+        int outputScale = request.DownscaleToOriginal ? 1 : request.Scale;
         var runner = new BatchRunner(
-            upscaler,
-            request.Scale,
+            backend,
+            outputScale,
             workers,
             reporter,
             Log,
@@ -186,14 +210,16 @@ public sealed class FolderUpscalerEngine : IDisposable
         reporter.ReportFinal();
 
         string status = outcome.Cancelled ? "Cancelled" : "Finished";
-        string mode = upscaler.UsesGpu
-            ? $"GPU/DirectML, {upscaler.SessionCount} session(s)"
+        string mode = backend.UsesGpu
+            ? (backend is EsrganBackend esrgan
+                ? $"GPU/DirectML, {esrgan.SessionCount} session(s)"
+                : backend.ModeDescription)
             : "CPU";
 
         Log(
             $"{status}: {outcome.CompletedFiles} processed, {scan.SkippedCount} skipped, " +
             $"{outcome.FailedFiles} failed, {totalFiles} total in " +
-            $"{runWatch.Elapsed:hh\\:mm\\:ss} ({mode}, {workers} worker(s), {ModelName}).");
+            $"{runWatch.Elapsed:hh\\:mm\\:ss} ({mode}, {workers} worker(s), {backend.DisplayName}).");
 
         return new BatchResult
         {
@@ -203,44 +229,107 @@ public sealed class FolderUpscalerEngine : IDisposable
             FailedFiles = outcome.FailedFiles,
             Elapsed = runWatch.Elapsed,
             Cancelled = outcome.Cancelled,
-            UsedGpu = upscaler.UsesGpu,
+            UsedGpu = backend.UsesGpu,
             WorkersUsed = workers,
+            Backend = request.Backend,
+            BackendName = backend.DisplayName,
         };
     }
 
-    private OnnxTileUpscaler GetOrCreateUpscaler(
-        bool useGpu,
+    private static void LogWorkers(
+        IUpscaleBackend backend,
         int workers,
+        string workerKind,
         Action<string> log)
     {
-        if (_upscaler is { } existing)
+        // The UI sniffs the "Workers:" prefix and the "CPU session: shared" phrase, so keep
+        // both shapes for the Real-ESRGAN backend.
+        if (backend is EsrganBackend esrgan)
+        {
+            log(esrgan.UsesGpu
+                ? $"Workers: {workers} ({workerKind}), GPU sessions: {esrgan.SessionCount}."
+                : $"Workers: {workers} ({workerKind}), CPU session: shared (serialized inference).");
+            return;
+        }
+
+        log(
+            $"Workers: {workers} ({workerKind}), {backend.DisplayName} on " +
+            $"{backend.ModeDescription} (pipeline serialized).");
+    }
+
+    private IUpscaleBackend GetOrCreateBackend(
+        BackendKind kind,
+        bool useGpu,
+        int workers,
+        int creativity,
+        Action<string> log)
+    {
+        if (_backend is { } existing)
         {
             // Key the cache on the requested mode, not the actual provider, so a GPU request
             // that fell back to CPU does not retry and rebuild the pool on every run.
-            if (existing.RequestedGpu == useGpu &&
-                existing.RequestedWorkers == workers)
+            if (_backendKind == kind &&
+                _backendRequestedGpu == useGpu &&
+                _backendWorkers == workers)
             {
+                if (existing is KandinskyBackend kandinsky)
+                {
+                    kandinsky.Creativity = creativity;
+                }
+
                 log(
-                    $"Using cached {ModelName} session pool on {existing.ModeDescription} " +
-                    $"({existing.SessionCount} session(s), {workers} worker(s)).");
+                    $"Using cached {existing.DisplayName} backend on {existing.ModeDescription} " +
+                    $"({workers} worker(s)).");
                 return existing;
             }
 
             log(
-                $"Execution mode or worker count changed " +
+                $"Upscale backend or worker count changed " +
                 $"({(useGpu ? "GPU requested" : "CPU requested")}, {workers} worker(s)); " +
-                "recreating the model session pool.");
+                "releasing the previous backend.");
             existing.Dispose();
-            _upscaler = null;
+            _backend = null;
         }
 
-        OnnxTileUpscaler created = OnnxTileUpscaler.Create(useGpu, workers, log);
-        _upscaler = created;
+        IUpscaleBackend created;
+        switch (kind)
+        {
+            case BackendKind.Kandinsky:
+            {
+                var kandinsky = new KandinskyBackend { Creativity = creativity };
+                try
+                {
+                    kandinsky.Warmup(new ActionProgress<string>(log));
+                }
+                catch
+                {
+                    kandinsky.Dispose();
+                    throw;
+                }
+
+                created = kandinsky;
+                break;
+            }
+
+            case BackendKind.Esrgan:
+            default:
+            {
+                EsrganBackend esrgan = EsrganBackend.Create(useGpu, workers, log);
+                created = esrgan;
+                created.Warmup(new ActionProgress<string>(log));
+                break;
+            }
+        }
+
+        _backend = created;
+        _backendKind = kind;
+        _backendRequestedGpu = useGpu;
+        _backendWorkers = workers;
         return created;
     }
 
     /// <summary>
-    /// Disposes the cached model session pool. Waits for an active batch to finish first.
+    /// Disposes the cached backend. Waits for an active batch to finish first.
     /// </summary>
     public void Dispose()
     {
@@ -253,8 +342,8 @@ public sealed class FolderUpscalerEngine : IDisposable
         _runGate.Wait();
         try
         {
-            _upscaler?.Dispose();
-            _upscaler = null;
+            _backend?.Dispose();
+            _backend = null;
         }
         finally
         {

@@ -1,0 +1,14 @@
+# PyTorch must come from the CUDA 12.8 wheel index, not PyPI:
+#   pip install torch --index-url https://download.pytorch.org/whl/cu128
+# bootstrap.ps1 does that first, then installs the remaining lines.
+torch>=2.10,<2.14
+diffusers==0.41.0
+transformers>=5.20,<6
+accelerate>=1.7,<2
+huggingface-hub>=1.32,<2
+safetensors>=0.8,<0.9
+Pillow>=10
+numpy
+scipy
+# Optional: only needed for server.py --gguf (bootstrap.ps1 -Gguf installs it).
+# gguf

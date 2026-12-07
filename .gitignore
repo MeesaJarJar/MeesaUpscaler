@@ -61,3 +61,8 @@ $RECYCLE.BIN/
 
 ## Distribution output
 dist/
+
+## Python sidecar bytecode and local model bundles
+__pycache__/
+*.py[cod]
+/sidecar/models/

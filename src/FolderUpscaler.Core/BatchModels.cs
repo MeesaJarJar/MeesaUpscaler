@@ -1,3 +1,5 @@
+using FolderUpscaler.Core.Backends;
+
 namespace FolderUpscaler.Core;
 
 /// <summary>
@@ -17,8 +19,15 @@ public sealed record BatchRequest
 
     /// <summary>
     /// Gets the upscale factor. Supported values are 2, 3, and 4.
+    /// Ignored when <see cref="DownscaleToOriginal"/> is true.
     /// </summary>
     public int Scale { get; init; } = 4;
+
+    /// <summary>
+    /// Gets a value indicating whether the native 4x result should be downscaled back to the
+    /// source image's original dimensions (1x). When true, <see cref="Scale"/> is ignored.
+    /// </summary>
+    public bool DownscaleToOriginal { get; init; }
 
     /// <summary>
     /// Gets a value indicating whether the DirectML GPU execution provider should be used when available.
@@ -48,6 +57,16 @@ public sealed record BatchRequest
     /// Supports .NET substitution syntax such as $1 and ${name}.
     /// </summary>
     public string FileNameReplacement { get; init; } = string.Empty;
+
+    /// <summary>
+    /// Gets the super-resolution backend used for the run.
+    /// </summary>
+    public BackendKind Backend { get; init; } = BackendKind.Esrgan;
+
+    /// <summary>
+    /// Gets the Kandinsky creativity level in the range 0..8. Ignored by other backends.
+    /// </summary>
+    public int Creativity { get; init; } = 4;
 
     /// <summary>Gets the maximum supported explicit worker count.</summary>
     public const int MaxWorkers = 64;
@@ -125,4 +144,10 @@ public sealed record BatchResult
     /// GPU runs may use fewer inference sessions than workers; see the log for details.
     /// </summary>
     public int WorkersUsed { get; init; }
+
+    /// <summary>Gets the backend that produced this result.</summary>
+    public BackendKind Backend { get; init; }
+
+    /// <summary>Gets the user-facing backend display name, such as "Real-ESRGAN x4plus".</summary>
+    public string BackendName { get; init; } = string.Empty;
 }

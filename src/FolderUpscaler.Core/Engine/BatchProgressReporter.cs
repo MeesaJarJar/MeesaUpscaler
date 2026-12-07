@@ -75,9 +75,9 @@ internal sealed class BatchProgressReporter
         }
     }
 
-    public void TileProgress(string relativePath, int done, int totalTiles)
+    public void FileProgress(string relativePath, int done, int totalStages)
     {
-        if (totalTiles <= 0)
+        if (totalStages <= 0)
         {
             return;
         }
@@ -90,12 +90,12 @@ internal sealed class BatchProgressReporter
             }
 
             file.Done = done;
-            file.Total = totalTiles;
+            file.Total = totalStages;
             _lastFile = relativePath;
 
-            // File boundaries and the last tile are useful UI events; everything else is
+            // File boundaries and the last stage are useful UI events; everything else is
             // throttled to roughly four updates per second.
-            ReportLocked(force: done >= totalTiles, final: false);
+            ReportLocked(force: done >= totalStages, final: false);
         }
     }
 
